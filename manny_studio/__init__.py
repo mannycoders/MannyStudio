@@ -1,0 +1,1 @@
+"""Manny Studio application package."""

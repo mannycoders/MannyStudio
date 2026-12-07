@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manny Studio</title>
+  <style>
+    body { font: 1rem system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; }
+    section { margin: 2rem 0; }
+    textarea { display: block; box-sizing: border-box; width: 100%; margin: .5rem 0 1rem; }
+    button, select, textarea { font: inherit; padding: .4rem; }
+    li { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #notice { min-height: 1.5rem; }
+    input, label { font: inherit; }
+    #production-form { display: grid; gap: .5rem; }
+    #production-form button { justify-self: start; }
+    .production { padding: .8rem 0; border-top: 1px solid #bbb; }
+    .production details { margin: .6rem 0; }
+    .production pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .production summary { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Manny Studio</h1>
+    <nav><a href="/admin">Admin console</a></nav>
+    <section>
+      <h2>Production projects</h2>
+      <form id="production-form">
+        <label for="production-project">Project</label>
+        <select id="production-project"><option value="">Create a new project</option></select>
+        <label for="production-name">Project or workflow name</label>
+        <input id="production-name" maxlength="120" required>
+        <label for="production-topic">Topic or creative brief</label>
+        <textarea id="production-topic" rows="3" maxlength="400" required></textarea>
+        <label for="production-mode">Production mode</label>
+        <select id="production-mode">
+          <option value="short">Short video</option>
+          <option value="series">Animated series episode</option>
+          <option value="movie">Movie treatment</option>
+        </select>
+        <label for="production-routing">Agent execution</label>
+        <select id="production-routing">
+          <option value="local_only">Ollama only</option>
+          <option value="local_first">Ollama, then Gemini</option>
+          <option value="cloud_first">Gemini, then Ollama</option>
+          <option value="manual_chatgpt">Manual handoff to ChatGPT Go</option>
+          <option value="manual_claude">Manual handoff to Claude Free</option>
+        </select>
+        <label><input id="production-research" type="checkbox"> Search public catalogs with this topic</label>
+        <button type="submit">Start agent team</button>
+      </form>
+      <p id="production-notice" role="status"></p>
+      <div id="productions"></div>
+    </section>
+    <section>
+      <h2>AI providers</h2>
+      <button id="check" type="button">Check connections</button>
+      <ul id="providers"></ul>
+      <details>
+        <summary>Provider configuration</summary>
+        <p>Ollama uses <code>127.0.0.1:11434</code> and requires <code>qwen2.5:1.5b</code>.</p>
+        <p>Configure Gemini in <a href="/admin">Admin</a> with a dedicated Google AI Studio Free project that has Cloud Billing disabled.</p>
+        <p>ChatGPT Go and Claude Free are unavailable for automated generation here.</p>
+      </details>
+    </section>
+    <section>
+      <h2>Generate text</h2>
+      <form id="form">
+        <label for="prompt">Prompt</label>
+        <textarea id="prompt" rows="5" maxlength="6000" required></textarea>
+        <label for="routing">Routing</label>
+        <select id="routing">
+          <option value="local_only">Ollama only</option>
+          <option value="local_first">Ollama, then Gemini</option>
+          <option value="cloud_first">Gemini, then Ollama</option>
+        </select>
+        <button type="submit">Queue job</button>
+      </form>
+      <p id="notice" role="status"></p>
+    </section>
+    <section>
+      <h2>Recent jobs</h2>
+      <ul id="jobs"></ul>
+    </section>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const date = seconds => new Date(seconds * 1000).toLocaleString();
+
+    async function api(path, options) {
+      const response = await fetch('/api/' + path, options);
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.detail || 'Request failed (HTTP ' + response.status + ').');
+      }
+      return response.json();
+    }
+
+    function list(id, lines) {
+      byId(id).replaceChildren(...lines.map(line => {
+        const item = document.createElement('li');
+        item.textContent = line;
+        return item;
+      }));
+    }
+
+    function showProviders(rows) {
+      list('providers', rows.map(row => {
+        const retry = row.retry_at > Date.now() / 1000 ? ' · Retry after ' + date(row.retry_at) : '';
+        return row.name + ' · ' + row.model + ' · ' + row.state + retry +
+          '\nGeneration attempts: ' + row.attempts + ' · Quota responses: ' + row.quota_hits +
+          (row.message ? '\n' + row.message : '');
+      }));
+    }
+
+    async function refresh() {
+      const [providers, jobs] = await Promise.all([api('providers'), api('jobs')]);
+      showProviders(providers);
+      list('jobs', jobs.length ? jobs.map(job => {
+        const retry = job.state === 'paused' ? ' · Next check ' + date(job.ready_at) : '';
+        return '#' + job.id + ' · ' + job.state + (job.provider ? ' · ' + job.provider : '') +
+          retry + '\n' + job.prompt + (job.result ? '\n\n' + job.result : '') +
+          (job.message ? '\n' + job.message : '');
+      }) : ['No jobs queued.']);
+    }
+
+    function showError(error) {
+      byId('notice').textContent = error.message;
+    }
+
+    function element(tag, text = '') {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      return node;
+    }
+
+    const productionDrafts = new Map();
+    let displayedProductions = '';
+    const modeNames = {short: 'Short video', series: 'Animated series episode', movie: 'Movie treatment'};
+
+    async function updateProjectChoices() {
+      const select = byId('production-project');
+      const selected = select.value;
+      const projects = await api('production-projects');
+      select.replaceChildren(new Option('Create a new project', ''),
+        ...projects.map(project => new Option(project.name, project.id)));
+      if (projects.some(project => String(project.id) === selected)) select.value = selected;
+    }
+
+    function postJson(body) {
+      return {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+    }
+
+    function handoff(stage) {
+      const form = element('form');
+      const prompt = element('textarea');
+      prompt.readOnly = true;
+      prompt.rows = 5;
+      prompt.value = stage.prompt;
+      prompt.setAttribute('aria-label', 'Agent prompt');
+      const copy = element('button', 'Copy prompt');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        prompt.select();
+        try {
+          await navigator.clipboard.writeText(stage.prompt);
+        } catch {
+          byId('production-notice').textContent = 'Prompt selected. Use your copy shortcut.';
+        }
+      });
+      const output = element('textarea');
+      output.setAttribute('aria-label', 'Provider JSON response');
+      output.placeholder = 'Paste the provider’s JSON response';
+      output.value = productionDrafts.get(stage.id) || '';
+      output.required = true;
+      output.addEventListener('input', () => productionDrafts.set(stage.id, output.value));
+      const submit = element('button', 'Save response and continue');
+      form.append(element('p', 'Manual handoff · ' + stage.manual_provider),
+        prompt, copy, output, submit);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        submit.disabled = true;
+        try {
+          await api('agent-jobs/' + stage.id + '/handoff', postJson({output: output.value}));
+          productionDrafts.delete(stage.id);
+          byId('production-notice').textContent = 'Manual response saved.';
+          await refreshProductions();
+        } catch (error) {
+          byId('production-notice').textContent = error.message;
+        } finally {
+          submit.disabled = false;
+        }
+      });
+      return form;
+    }
+
+    async function refreshProductions() {
+      const productions = await api('productions');
+      const snapshot = JSON.stringify(productions);
+      if (snapshot === displayedProductions) return;
+      displayedProductions = snapshot;
+      const container = byId('productions');
+      const open = new Set([...container.querySelectorAll('details[open]')].map(item => item.id));
+      container.replaceChildren(...productions.map(run => {
+        const block = element('article');
+        block.className = 'production';
+        const completed = run.stages.filter(stage => stage.state === 'completed').length;
+        const current = run.stages.find(stage => stage.state !== 'completed');
+        const state = run.outcome || current?.state || 'queued';
+        block.append(element('h3', run.name),
+          element('p', modeNames[run.mode] + ' · ' + state.replaceAll('_', ' ') +
+            ' · ' + completed + '/' + run.stages.length + ' stages'),
+          element('p', run.topic));
+        const progress = element('progress');
+        progress.value = completed;
+        progress.max = run.stages.length;
+        progress.setAttribute('aria-label', 'Agent progress');
+        block.append(progress);
+        if (run.memory) {
+          const memory = element('details');
+          memory.id = 'production-memory-' + run.id;
+          memory.open = open.has(memory.id);
+          memory.append(element('summary', 'Project memory'), element('pre', JSON.stringify(run.memory, null, 2)));
+          block.append(memory);
+        }
+        for (const stage of run.stages) {
+          const details = element('details');
+          details.id = 'production-stage-' + stage.id;
+          details.open = open.has(details.id) || stage.state === 'awaiting_input';
+          details.append(element('summary', stage.label + (stage.revision ? ' · Revision' : '') +
+            ' · ' + stage.state.replaceAll('_', ' ') + (stage.provider ? ' · ' + stage.provider : '')));
+          if (stage.message) details.append(element('p', stage.message));
+          if (stage.result) {
+            if (stage.agent === 'storyboard') {
+              const shots = element('ol');
+              for (const shot of stage.result.shots) {
+                shots.append(element('li', shot.framing + ' · ' + shot.setting + '\n' +
+                  shot.action + '\nAudio: ' + shot.audio));
+              }
+              details.append(shots);
+            } else {
+              details.append(element('pre', JSON.stringify(stage.result, null, 2)));
+            }
+          }
+          if (stage.state === 'awaiting_input') details.append(handoff(stage));
+          block.append(details);
+        }
+        return block;
+      }));
+    }
+
+    byId('production-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = true;
+      try {
+        const run = await api('productions', postJson({
+          project_id: Number(byId('production-project').value) || null,
+          name: byId('production-name').value, topic: byId('production-topic').value,
+          mode: byId('production-mode').value, routing: byId('production-routing').value,
+          web_research: byId('production-research').checked,
+        }));
+        byId('production-notice').textContent = 'Agent workflow queued.';
+        byId('production-name').value = '';
+        byId('production-topic').value = '';
+        await Promise.all([refreshProductions(), updateProjectChoices()]);
+        byId('production-project').value = run.project_id;
+      } catch (error) {
+        byId('production-notice').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    byId('check').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        showProviders(await api('providers/check', {method: 'POST'}));
+      } catch (error) {
+        showError(error);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    byId('form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = event.submitter;
+      button.disabled = true;
+      try {
+        const job = await api('jobs', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({prompt: byId('prompt').value, routing: byId('routing').value}),
+        });
+        byId('prompt').value = '';
+        byId('notice').textContent = 'Queued job #' + job.id + '.';
+        await refresh();
+      } catch (error) {
+        showError(error);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    api('settings').then(settings => { byId('routing').value = settings.default_routing; }).catch(showError);
+    refresh().catch(showError);
+    setInterval(() => refresh().catch(showError), 3000);
+    function productionError(error) { byId('production-notice').textContent = error.message; }
+    Promise.all([refreshProductions(), updateProjectChoices()]).catch(productionError);
+    setInterval(() => refreshProductions().catch(productionError), 3000);
+  </script>
+</body>
+</html>

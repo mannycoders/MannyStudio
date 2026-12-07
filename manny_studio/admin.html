@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin · Manny Studio</title>
+  <style>
+    body { font: 1rem system-ui, sans-serif; max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }
+    section { margin: 2rem 0; }
+    form { display: grid; gap: .6rem; margin-bottom: 1.6rem; }
+    [hidden] { display: none; }
+    input, textarea, select, button { font: inherit; padding: .4rem; }
+    label { display: block; }
+    fieldset { display: grid; gap: .6rem; }
+    button { justify-self: start; }
+    details { margin: .7rem 0; }
+    li, pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    article.integration { border: 1px solid #bbb; padding: .9rem; margin: .9rem 0; }
+    .integration h3 { margin-top: 0; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">Dashboard</a></nav>
+  <h1>Admin console</h1>
+  <p id="notice" role="status"></p>
+  <main>
+    <section>
+      <h2>System parameters</h2>
+      <form id="parameters">
+        <label>Default routing <select id="default_routing">
+          <option value="local_only">Ollama only</option>
+          <option value="local_first">Ollama, then Gemini</option>
+          <option value="cloud_first">Gemini, then Ollama</option>
+        </select></label>
+        <label>Ollama context tokens <input id="ollama_context" type="number" min="512" max="4096" required></label>
+        <label>Ollama output tokens <input id="ollama_output" type="number" min="32" max="1024" required></label>
+        <label>Gemini output tokens <input id="gemini_output" type="number" min="32" max="4096" required></label>
+        <button>Save parameters</button>
+      </form>
+    </section>
+    <section>
+      <h2>Providers and credentials</h2>
+      <p>Placeholders are planning records. Saving one does not connect, install, or activate an integration. Keep API keys out of these fields.</p>
+      <button type="button" id="check">Check connections</button>
+      <div id="integrations"></div>
+      <form id="gemini">
+        <fieldset>
+          <legend>Gemini free API</legend>
+          <p id="key-status"></p>
+          <label>New API key <input id="key" type="password" maxlength="512" autocomplete="new-password"></label>
+          <label><input id="enabled" type="checkbox"> Enable Gemini</label>
+          <label><input id="free-project" type="checkbox"> This project is on the Free tier with Cloud Billing disabled.</label>
+          <button>Save Gemini settings</button>
+          <button type="button" id="clear-key">Remove key and disable Gemini</button>
+        </fieldset>
+      </form>
+    </section>
+    <section>
+      <h2>System health</h2>
+      <button type="button" id="refresh-health">Refresh system health</button>
+      <ul id="system-stats"></ul>
+      <h3>Recent incidents</h3>
+      <ul id="system-events"></ul>
+    </section>
+    <section>
+      <h2>Projects and workflows</h2>
+      <form id="project">
+        <label>Project name <input id="project-name" maxlength="120" required></label>
+        <label>Description <textarea id="description" maxlength="4000" rows="2"></textarea></label>
+        <button>Create project</button>
+      </form>
+      <form id="workflow" hidden>
+        <label>Project <select id="project-id" required></select></label>
+        <label>Workflow name <input id="workflow-name" maxlength="120" required></label>
+        <label>Step prompts, one per line <textarea id="steps" rows="4" required></textarea></label>
+        <label>Routing <select id="workflow-routing">
+          <option value="">Use system default</option>
+          <option value="local_only">Ollama only</option>
+          <option value="local_first">Ollama, then Gemini</option>
+          <option value="cloud_first">Gemini, then Ollama</option>
+        </select></label>
+        <button>Save and queue workflow</button>
+      </form>
+      <button id="refresh" type="button">Refresh workflow status</button>
+      <div id="projects"></div>
+    </section>
+  </main>
+  <script>
+    const el = id => document.getElementById(id);
+    const tokenSettings = ['ollama_context', 'ollama_output', 'gemini_output'];
+
+    async function api(path, method = 'GET', body) {
+      const response = await fetch('/api/' + path, {
+        method,
+        headers: body === undefined ? {} : {'Content-Type': 'application/json'},
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Request failed.');
+      return data;
+    }
+
+    function node(tag, text) {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      return element;
+    }
+
+    const dateTime = seconds => new Date(seconds * 1000).toLocaleString();
+
+    function field(label, tag, value, properties) {
+      const wrapper = node('label', label + ' ');
+      const input = document.createElement(tag);
+      Object.assign(input, properties, {value: value ?? ''});
+      wrapper.append(input);
+      return [wrapper, input];
+    }
+
+    function integrationSummary(row) {
+      const usage = row.attempts_today === null ? 'App attempts today: pending setup' :
+        'App attempts today (UTC): ' + row.attempts_today + ' · All recorded attempts: ' +
+        row.attempts_total + ' · Rate-limit responses: ' + row.quota_hits;
+      const left = row.local_remaining === null ? '—' : row.local_remaining;
+      return row.state + (row.model ? ' · ' + row.model : '') + '\n' + usage +
+        '\nProvider quota left: ' + row.provider_remaining + ' · Planning estimate left: ' + left +
+        (row.checked_at ? '\nLast provider response: ' + dateTime(row.checked_at) : '') +
+        (row.retry_at > Date.now() / 1000 ? '\nNext retry: ' + dateTime(row.retry_at) : '') +
+        (row.message ? '\n' + row.message : '');
+    }
+
+    async function loadIntegrations() {
+      const rows = await api('admin/integrations');
+      el('integrations').replaceChildren(...rows.map(row => {
+        const card = node('article', '');
+        card.className = 'integration';
+        const summary = node('pre', integrationSummary(row));
+        const form = node('form', '');
+        const [modelLabel, model] = field('Planned model or version', 'input', row.planned_model,
+          {maxLength: 200, placeholder: 'Set during setup'});
+        const [budgetLabel, budget] = field('Daily request estimate', 'input', row.daily_plan,
+          {type: 'number', min: 1, max: 10000000, placeholder: 'Optional planning value'});
+        const [targetLabel, target] = field('Planned endpoint or executable', 'input', row.setup_target,
+          {maxLength: 300, placeholder: 'Optional non-secret location'});
+        const [notesLabel, notes] = field('Setup notes', 'textarea', row.notes,
+          {maxLength: 1000, rows: 2, placeholder: 'Non-secret setup details'});
+        const button = node('button', 'Save placeholder');
+        form.append(modelLabel, targetLabel, budgetLabel, notesLabel, button);
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          button.disabled = true;
+          try {
+            await api('admin/integrations/' + row.name, 'PUT', {
+              planned_model: model.value, daily_plan: budget.value ? budget.valueAsNumber : null,
+              notes: notes.value, setup_target: target.value,
+            });
+            const saved = (await api('admin/integrations')).find(item => item.name === row.name);
+            summary.textContent = integrationSummary(saved);
+            el('notice').textContent = row.label + ' placeholder saved.';
+          } catch (error) {
+            el('notice').textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        card.append(node('h3', row.label + ' · ' + row.kind), summary, form);
+        return card;
+      }));
+    }
+
+    async function loadHealth() {
+      const health = await api('admin/health');
+      const components = Object.entries(health.components).map(([name, value]) => name + ' · ' + value);
+      const queue = Object.entries(health.queue).map(([state, count]) => state + ': ' + count);
+      el('system-stats').replaceChildren(...[
+        ...components, 'Uptime: ' + Math.floor(health.uptime_seconds / 60) + ' min',
+        'Logical CPUs: ' + (health.logical_cpus ?? 'unknown'),
+        'Workspace disk free: ' + (health.disk_free_bytes / (1024 ** 3)).toFixed(1) + ' GiB',
+        'Queue: ' + (queue.join(' · ') || 'empty'),
+      ].map(line => node('li', line)));
+      el('system-events').replaceChildren(...(health.events.length ? health.events.map(event => node('li',
+        new Date(event.created_at.replace(' ', 'T') + 'Z').toLocaleString() + ' · ' +
+        event.severity + ' · ' + event.area + (event.job_id ? ' · Job #' + event.job_id : '') +
+        '\n' + event.reason)) : [node('li', 'No incidents recorded.')]));
+    }
+
+    function showGemini(gemini) {
+      el('enabled').checked = gemini.enabled;
+      el('key-status').textContent = gemini.has_key
+        ? (gemini.enabled && !gemini.usable ? 'Stored key cannot be unlocked.' : 'Encrypted key stored.')
+        : 'No key stored.';
+    }
+
+    async function loadSettings() {
+      const data = await api('admin/settings');
+      for (const [name, value] of Object.entries(data.settings)) el(name).value = value;
+      showGemini(data.gemini);
+    }
+
+    async function loadProjects() {
+      const projects = await api('admin/projects');
+      const selected = el('project-id').value;
+      el('project-id').replaceChildren(...projects.map(project => new Option(project.name, project.id)));
+      if (projects.some(project => String(project.id) === selected)) el('project-id').value = selected;
+      el('workflow').hidden = projects.length === 0;
+      el('projects').replaceChildren(...projects.map(project => {
+        const block = node('article', '');
+        block.append(node('h3', project.name), node('p', project.description));
+        for (const workflow of project.workflows) {
+          const details = node('details', '');
+          const steps = node('ol', '');
+          for (const step of workflow.steps) {
+            steps.append(node('li', step.state + (step.provider ? ' · ' + step.provider : '') +
+              '\n' + step.prompt + (step.result ? '\n\n' + step.result : '') +
+              (step.message ? '\n' + step.message : '')));
+          }
+          details.append(node('summary', workflow.name + ' · ' + workflow.state), steps);
+          block.append(details);
+        }
+        return block;
+      }));
+    }
+
+    function action(id, eventName, run) {
+      el(id).addEventListener(eventName, async event => {
+        event.preventDefault();
+        const button = event.submitter || event.currentTarget;
+        button.disabled = true;
+        try {
+          el('notice').textContent = await run();
+        } catch (error) {
+          el('notice').textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+
+    action('parameters', 'submit', async () => {
+      const settings = {default_routing: el('default_routing').value};
+      for (const name of tokenSettings) settings[name] = el(name).valueAsNumber;
+      await api('admin/settings', 'PUT', settings);
+      return 'Parameters saved.';
+    });
+    action('gemini', 'submit', async () => {
+      showGemini(await api('admin/gemini', 'PUT', {
+        key: el('key').value, enabled: el('enabled').checked,
+        free_project_confirmed: el('free-project').checked,
+      }));
+      el('key').value = '';
+      await loadIntegrations();
+      return 'Gemini settings saved.';
+    });
+    action('clear-key', 'click', async () => {
+      showGemini(await api('admin/gemini', 'PUT', {clear: true}));
+      el('key').value = '';
+      el('free-project').checked = false;
+      await loadIntegrations();
+      return 'Gemini disabled and stored key removed.';
+    });
+    action('check', 'click', async () => {
+      await api('providers/check', 'POST');
+      await Promise.all([loadIntegrations(), loadHealth()]);
+      return 'Connection check complete.';
+    });
+    action('project', 'submit', async () => {
+      const project = await api('admin/projects', 'POST', {
+        name: el('project-name').value, description: el('description').value,
+      });
+      el('project').reset();
+      await loadProjects();
+      el('project-id').value = project.id;
+      return 'Project saved.';
+    });
+    action('workflow', 'submit', async () => {
+      await api('admin/projects/' + el('project-id').value + '/workflows', 'POST', {
+        name: el('workflow-name').value,
+        steps: el('steps').value.split(/\r?\n/).map(step => step.trim()).filter(Boolean),
+        routing: el('workflow-routing').value || null,
+      });
+      el('workflow-name').value = '';
+      el('steps').value = '';
+      await loadProjects();
+      return 'Workflow saved and queued.';
+    });
+    action('refresh', 'click', async () => {
+      await loadProjects();
+      return 'Workflow status refreshed.';
+    });
+    action('refresh-health', 'click', async () => {
+      await Promise.all([loadHealth(), loadIntegrations()]);
+      return 'System health refreshed.';
+    });
+    Promise.all([loadSettings(), loadProjects(), loadIntegrations(), loadHealth()])
+      .catch(error => { el('notice').textContent = error.message; });
+    setInterval(() => loadHealth().catch(error => {
+      el('system-stats').replaceChildren(node('li', 'Health check failed: ' + error.message));
+    }), 5000);
+  </script>
+</body>
+</html>

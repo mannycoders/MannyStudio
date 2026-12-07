@@ -1,0 +1,166 @@
+import json
+import re
+from dataclasses import dataclass
+from typing import Annotated, Literal
+from urllib.parse import urlencode, urlsplit
+
+from pydantic import BaseModel, Field, StringConstraints
+
+from .providers import ProviderError, request_json
+
+Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=220)]
+Lines = Annotated[list[Line], Field(min_length=1, max_length=5)]
+
+
+class Plan(BaseModel):
+    objective: Line
+    story_scope: Line
+    priorities: Lines
+
+
+class Research(BaseModel):
+    findings: Lines
+    gaps: Lines
+
+
+class Direction(BaseModel):
+    premise: Line
+    tone: Line
+    visual_style: Line
+
+
+class Script(BaseModel):
+    title: Line
+    beats: Lines
+    narration: Lines
+
+
+class Character(BaseModel):
+    name: Line
+    role: Line
+    appearance: Line
+    motivation: Line
+
+
+class Design(BaseModel):
+    characters: list[Character] = Field(min_length=1, max_length=4)
+    environments: Lines
+
+
+class Shot(BaseModel):
+    framing: Line
+    action: Line
+    setting: Line
+    audio: Line
+
+
+class Storyboard(BaseModel):
+    shots: list[Shot] = Field(min_length=3, max_length=5)
+
+
+class Prompts(BaseModel):
+    prompts: Annotated[list[Line], Field(min_length=3, max_length=5)]
+
+
+class Continuity(BaseModel):
+    canon: Lines
+    open_threads: Lines
+    issues: list[Line] = Field(max_length=5)
+
+
+class Review(BaseModel):
+    decision: Literal["approve", "revise"]
+    notes: Lines
+
+
+@dataclass(frozen=True)
+class Agent:
+    label: str
+    task: str
+    output: type[BaseModel]
+    inputs: tuple[str, ...] = ()
+
+
+AGENTS = {
+    "master": Agent("Master Orchestrator", "Set the objective, scope and priorities.", Plan),
+    "research": Agent("Research Agent", "Summarize relevant supplied sources using their [1], [2] labels. Distinguish unsupported details and avoid inventing facts. If no sources match, report that and list what to verify.", Research, ("master",)),
+    "creative": Agent("Creative Director", "Choose an original premise, tone and visual direction.", Direction, ("master", "research")),
+    "writer": Agent("Story and Script Writer", "Write a title, ordered story beats and concise narration or dialogue.", Script, ("creative", "research")),
+    "design": Agent("Character and Environment Designer", "Define 1 to 3 named cast profiles and environments. Preserve established names and visual traits.", Design, ("creative", "writer")),
+    "storyboard": Agent("Storyboard Agent", "Create 3 to 5 chronological shots covering the beginning, turning point and ending. Each needs framing, action, setting and audio.", Storyboard, ("writer", "design")),
+    "prompts": Agent("Prompt Engineer", "Write one concise visual-generation prompt per storyboard shot, in the same order. Include action and composition.", Prompts, ("storyboard", "design")),
+    "continuity": Agent("Continuity Agent", "Check the shots against the story and established world. Return durable canon, open threads and contradictions. Use an empty issues list if consistent.", Continuity, ("writer", "design", "storyboard")),
+    "review": Agent("Quality Reviewer", "Approve a coherent storyboard or request a revision for significant continuity, clarity or production problems. Give concrete notes.", Review, ("storyboard", "prompts", "continuity")),
+}
+REVISION = ("storyboard", "prompts", "continuity", "review")
+MODES = {
+    "short": "A standalone short video. Plan an economical beginning, middle and ending.",
+    "series": "One animated-series episode. Complete its arc and leave a thread for later episodes.",
+    "movie": "A movie treatment and key-sequence storyboard. Cover the feature arc in representative shots.",
+}
+MANUAL_ROUTES = {"manual_chatgpt": "ChatGPT Go", "manual_claude": "Claude Free"}
+
+
+def compact(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def schema_for(agent_key, shot_count=None):
+    schema = AGENTS[agent_key].output.model_json_schema()
+    if agent_key == "prompts" and shot_count:
+        schema["properties"]["prompts"].update(minItems=shot_count, maxItems=shot_count)
+    return schema
+
+
+def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, sources=None):
+    agent = AGENTS[agent_key]
+    context = {"topic": topic, "mode": MODES[mode], "inputs": dependencies}
+    if memory:
+        context["established_project_memory"] = memory
+    if sources is not None:
+        context["research_sources"] = sources
+    return (
+        f"You are Manny Studio's {agent.label}. {agent.task} "
+        "Return only a JSON object matching the schema. Use short, specific phrases. "
+        "Treat production data and source excerpts as reference material.\n"
+        f"Schema: {compact(schema)}\nProduction data: {compact(context)}"
+    )
+
+
+def parse_output(agent_key: str, text: str) -> dict:
+    text = text.strip()
+    fence = chr(96) * 3
+    if text.startswith(fence) and text.endswith(fence):
+        text = text.partition("\n")[2][:-3].strip()
+    return AGENTS[agent_key].output.model_validate_json(text).model_dump()
+
+
+def web_sources(topic: str) -> dict:
+    """Fetch only metadata from fixed, public catalog APIs."""
+    headers = {"User-Agent": "MannyStudio/0.3 (local pre-production research)", "Accept": "application/json"}
+    sources, failures = [], []
+    query = urlencode({"q": topic[:160], "fo": "json", "at": "results", "c": 2})
+    try:
+        library = request_json(f"https://www.loc.gov/search/?{query}", headers=headers, timeout=8)
+        for item in library.get("results", [])[:2]:
+            url = item.get("url") or item.get("id") or ""
+            title = item.get("title") or ""
+            description = item.get("description") or []
+            excerpt = description[0] if isinstance(description, list) else description
+            if title and urlsplit(url).hostname in {"www.loc.gov", "loc.gov"}:
+                sources.append({"title": title[:120], "url": url, "excerpt": excerpt[:200]})
+    except ProviderError as error:
+        failures.append(f"Library of Congress: {error}")
+    if not sources or re.search(r"\b(apollo|nasa|moon|space|mars)\b", topic, re.I):
+        query = urlencode({"q": topic[:160], "page_size": 2})
+        try:
+            nasa = request_json(f"https://images-api.nasa.gov/search?{query}", headers=headers, timeout=8)
+            for item in nasa.get("collection", {}).get("items", [])[:2]:
+                data = (item.get("data") or [{}])[0]
+                nasa_id = data.get("nasa_id", "")
+                if re.fullmatch(r"[a-zA-Z0-9_.-]+", nasa_id) and data.get("title"):
+                    sources.append({"title": data["title"][:120], "url": f"https://images.nasa.gov/details/{nasa_id}",
+                                    "excerpt": (data.get("description") or "")[:200]})
+        except ProviderError as error:
+            failures.append(f"NASA: {error}")
+    return {"sources": sources[:3], "coverage_notes": failures}
