@@ -113,7 +113,7 @@ function setupSourceWizard() {
     wizardField('Visual-only film (narration optional)', visualOnly),
   );
 
-  const anchor = byId('production-project')?.parentElement || form.firstElementChild;
+  const anchor = form.firstElementChild;
   form.insertBefore(modeLabel, anchor);
   form.insertBefore(box, anchor);
 
