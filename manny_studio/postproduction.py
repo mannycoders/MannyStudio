@@ -120,16 +120,17 @@ class PostProduction:
             language, action = options["language"], options["action"]
             if action == "speech":
                 waiting = db.execute("""
-                    SELECT j.id,p.options FROM autonomous_shots a JOIN jobs j ON j.id=a.speech_id
+                    SELECT j.id,j.state,p.options FROM autonomous_shots a JOIN jobs j ON j.id=a.speech_id
                     JOIN post_tasks p ON p.job_id=j.id WHERE a.workflow_id=? AND a.shot=?
-                    AND j.state IN ('failed','paused') AND options IS NOT NULL
+                    AND options IS NOT NULL
                 """, (workflow, shot)).fetchone()
                 waiting_options = json.loads(waiting["options"]) if waiting else {}
-                if options["lines"] and waiting_options.get("language") == language:
+                if options["lines"] and waiting and waiting["state"] in {"failed","paused"} and waiting_options.get("language") == language:
                     return self.speech(db, workflow, project, shot, language, shots[shot-1]["audio"], options["lines"],
                                        force=True, target_frames=waiting_options["target_frames"], resume_id=waiting["id"])
                 return self.speech(db, workflow, project, shot, language, shots[shot-1]["audio"], options["lines"],
-                                   force=True)
+                                   force=True, target_frames=waiting_options.get("target_frames")
+                                   if waiting_options.get("language") == language else None)
             ids = []
             formats = {name: options[name] for name in ("language", "layout", "size", "transition")}
             for number in [shot] if shot is not None else range(1, len(shots) + 1):

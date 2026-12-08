@@ -93,6 +93,7 @@ class WorkflowInput(BaseModel):
 
 
 class ProductionInput(BaseModel):
+    final_size: Literal[720, 1080] = 720
     name: str = Field(default="", max_length=120)
     topic: str = Field(min_length=1, max_length=400)
     mode: Literal["short", "series", "movie"]
@@ -212,6 +213,11 @@ def media_script():
 @app.get("/post.js")
 def post_script():
     return FileResponse(Path(__file__).with_name("post.js"), media_type="text/javascript")
+
+
+@app.get("/studio/{filename}")
+def studio_static(filename: Literal["studio.css", "studio.js"]):
+    return FileResponse(Path(__file__).with_name(filename))
 
 
 @app.get("/admin")
@@ -401,7 +407,7 @@ def create_production(production: ProductionInput):
         spec = {"duration": production.duration, "language": production.language,
                 "layout": production.layout, "style": production.visual_style.strip() or "Cinematic",
                 "visual_mode": production.visual_mode, "chapter_length": production.chapter_length,
-                "reuse_references": production.reuse_references}
+                "reuse_references": production.reuse_references, "final_size": production.final_size}
     try:
         return engine.productions.create(name or topic[:120], topic, production.mode,
                                          production.routing or engine.settings()["default_routing"],
@@ -434,6 +440,15 @@ def complete_handoff(job_id: int, handoff: ManualOutput):
     except ValueError:
         raise HTTPException(422, "The response must match the JSON schema in the agent prompt.") from None
     return {"completed": True}
+
+
+@app.post("/api/productions/{workflow_id}/version/{asset_id}")
+def select_production_version(workflow_id: int, asset_id: int):
+    try:
+        engine.autonomy.use_asset(workflow_id, asset_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    return {"applied": True}
 
 
 @app.post("/api/productions/{workflow_id}/images", status_code=202)

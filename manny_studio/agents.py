@@ -141,6 +141,14 @@ def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, source
         count = schema["properties"]["shots"]["minItems"]
         instruction = (f"Create exactly {count} chronological shots spanning the story. "
                        "Use 3–8 words per field. Audio contains a short line of spoken narration without stage directions.")
+    direction = {
+        "writer": "Build a clear opening, progression and payoff. Write dialogue that can be read aloud.",
+        "storyboard": "Show one visible action per shot. Vary framing and retain established wardrobe and locations.",
+        "prompts": "Lead each prompt with subject, action and camera behavior. Repeat consistent visual identifiers.",
+        "continuity": "Check character identity, wardrobe, props, location and the order of events.",
+    }
+    if agent_key in direction:
+        instruction += " " + direction[agent_key]
     context = {"topic": topic, "mode": MODES[mode], "inputs": dependencies}
     if memory:
         context["established_project_memory"] = memory

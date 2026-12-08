@@ -88,7 +88,7 @@ class Automation:
 
     def schedule_export(self, db, workflow, spec, segments):
         export = self.engine.media.post.queue(db, workflow, 0, "export", {
-            "language": spec["language"], "layout": spec["layout"], "size": 540,
+            "language": spec["language"], "layout": spec["layout"], "size": spec.get("final_size", 540),
             "segments": segments, "music": "builtin", "effect": None, "quality_check": True,
         }, segments)
         db.execute("UPDATE autonomous_runs SET export_id=? WHERE workflow_id=?", (export, workflow))
@@ -99,7 +99,7 @@ class Automation:
         media = self.engine.media
         post = media.post
         project, storyboard, _ = media.storyboard(db, workflow)
-        layout = {"language": spec["language"], "layout": spec["layout"], "size": 540}
+        layout = {"language": spec["language"], "layout": spec["layout"], "size": spec.get("final_size", 540)}
         mode = spec.get("visual_mode", "legacy")
         span, extra = divmod(spec["duration"] * FPS, len(storyboard))
         plans = {row["shot"]: dict(row) for row in db.execute(
@@ -125,10 +125,20 @@ class Automation:
                         JOIN workflows w ON w.id=j.workflow_id WHERE w.project_id=? AND m.kind='reference'
                         AND j.state='completed' ORDER BY j.id DESC LIMIT 4
                     """, (project,))]
+                source = None
+                if mode == "cinematic" and spec.get("reuse_references"):
+                    approved = db.execute("""
+                        SELECT j.id FROM media_tasks m JOIN jobs j ON j.id=m.job_id
+                        WHERE j.workflow_id=? AND m.shot=? AND m.kind='image'
+                          AND j.state='completed' AND j.provider IN ('cloudflare','sd_cli','manual import')
+                          AND m.mime IN ('image/png','image/jpeg')
+                        ORDER BY j.id DESC LIMIT 1
+                    """, (workflow, shot)).fetchone()
+                    source = approved["id"] if approved else None
                 image = existing["id"] if existing else media.enqueue(
                     db, workflow, shot, "video" if mode == "cinematic" else "image",
                     "cinematic" if mode == "cinematic" else "auto_production",
-                    refs, label=mode,
+                    refs, source_id=source, label=mode,
                 )
                 narration = panel["audio"]
                 speech = post.speech(db, workflow, project, shot, spec["language"], narration, target_frames=frames)
@@ -196,6 +206,50 @@ class Automation:
                 db.execute(f"UPDATE autonomous_runs SET control=? WHERE workflow_id IN ({slots})",
                            ("paused" if action == "pause" else "active", *members))
 
+    def use_asset(self, workflow, asset):
+        with self.engine.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            item = db.execute("""
+                SELECT m.shot,m.kind,j.provider,a.spec,a.control,s.image_id,s.speech_id,s.segment_id
+                FROM media_tasks m JOIN jobs j ON j.id=m.job_id
+                JOIN autonomous_runs a ON a.workflow_id=j.workflow_id
+                JOIN autonomous_shots s ON s.workflow_id=j.workflow_id AND s.shot=m.shot
+                WHERE j.id=? AND j.workflow_id=? AND j.state='completed' AND m.kind IN ('image','video','speech')
+            """, (asset, workflow)).fetchone()
+            if item is None:
+                raise ValueError("Choose a completed visual or narration from an autonomous shot in this production.")
+            speech = item["kind"] == "speech"
+            column = "speech_id" if speech else "image_id"
+            previous = item[column]
+            if previous == asset:
+                return
+            spec = json.loads(item["spec"])
+            mode = spec.get("visual_mode")
+            if item["control"] == "cancelled":
+                raise ValueError("This production was cancelled.")
+            if not speech and mode == "cinematic" and (item["kind"] != "video" or item["provider"] == "ffmpeg"):
+                raise ValueError("A cinematic shot needs a generated or imported video clip.")
+            if not speech and mode == "ai_stills" and (item["kind"] != "image" or item["provider"] == "story_card"):
+                raise ValueError("This production needs an AI still or an imported image.")
+            if speech:
+                tracks = {row["job_id"]: json.loads(row["options"]) for row in db.execute(
+                    "SELECT job_id,options FROM post_tasks WHERE job_id IN (?,?)", (previous, asset)
+                )}
+                if any(tracks[previous].get(key) != tracks[asset].get(key) for key in ("language", "target_frames")):
+                    raise ValueError("Regenerate the narration in the production language and at its planned duration.")
+            root = spec.get("root_id", workflow)
+            export = db.execute("SELECT export_id FROM autonomous_runs WHERE workflow_id=?", (root,)).fetchone()[0]
+            changed = (previous, item["segment_id"], export)
+            if db.execute("SELECT 1 FROM jobs WHERE id IN (?,?,?) AND state='running'", changed).fetchone():
+                raise ValueError("Wait for the current render to finish, then select the new version.")
+            db.execute("""
+                UPDATE jobs SET state='cancelled',message='Replaced by another selected asset version.'
+                WHERE id IN (?,?,?) AND state IN ('queued','paused','blocked','failed','awaiting_input')
+            """, changed)
+            db.execute(f"UPDATE autonomous_shots SET {column}=?,segment_id=NULL WHERE workflow_id=? AND shot=?",
+                       (asset, workflow, item["shot"]))
+            db.execute("UPDATE autonomous_runs SET export_id=NULL,problem='' WHERE workflow_id=?", (root,))
+
     def status(self, db, record):
         workflow = record["id"]
         run = db.execute("SELECT * FROM autonomous_runs WHERE workflow_id=?", (workflow,)).fetchone()
@@ -244,16 +298,28 @@ class Automation:
             else "Paste the response for the manual agent handoff."
             for row in rows if row["state"] == "awaiting_input"
         )
-        boards = [stage for stage in record["stages"] if stage["agent"] == "storyboard" and stage["result"]]
-        expected_shots = len(boards[-1]["result"]["shots"]) if boards else 4
-        expected = len([row for row in rows if row["agent"]]) + expected_shots * 3 + 1
-        if group:
-            expected += (spec["chapter_count"] - 1) * expected_shots * 3 + (spec["chapter_count"] - len(group)) * 9
-        elif spec.get("root_id"):
-            expected -= 1
-        relevant = [row for row in rows if row["agent"] or row["kind"] in {"image", "video", "speech", "segment", "export"}]
+        boards = {}
+        for row in db.execute(f"""
+            SELECT workflow_id,result FROM jobs WHERE workflow_id IN ({slots})
+            AND agent='storyboard' AND state='completed' ORDER BY id
+        """, members):
+            boards[row["workflow_id"]] = len(json.loads(row["result"])["shots"])
+        chapter_count = spec.get("chapter_count", 1) if group else 1
+        template = round(sum(boards.values()) / len(boards)) if boards else 4
+        estimate = len(boards) < chapter_count
+        shots = sum(boards.values()) + (chapter_count - len(boards)) * template
+        planned = set()
+        for row in db.execute(f"""
+            SELECT image_id,speech_id,segment_id FROM autonomous_shots WHERE workflow_id IN ({slots})
+        """, members):
+            planned.update(row)
+        planned.add(run["export_id"])
+        relevant = [row for row in rows if row["agent"] or row["id"] in planned]
+        expected = (sum(bool(row["agent"]) for row in rows) + (chapter_count - len(members)) * len(AGENTS)
+                    + shots * 3 + int(not spec.get("root_id")))
         activity = next((row for row in relevant if row["state"] == "running"), None)
         return {"spec": spec, "chapters": [dict(row) for row in group], "state": state, "control": run["control"],
                 "completed": sum(row["state"] == "completed" for row in relevant), "expected": expected,
+                "estimated": estimate,
                 "pending": [dict(row) for row in relevant if row["state"] not in {"completed", "cancelled"}],
                 "activity": dict(activity) if activity else None, "required": required, "export_id": run["export_id"]}

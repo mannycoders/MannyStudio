@@ -1,6 +1,7 @@
 """Start or gracefully stop a launcher-owned instance of Manny Studio."""
 
 import argparse
+import asyncio
 import hmac
 import os
 import secrets
@@ -65,7 +66,9 @@ def start(browser):
         try:
             if browser:
                 Thread(target=open_dashboard, daemon=True).start()
-            server.run(sockets=[listener])
+            loop = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+            with asyncio.Runner(loop_factory=loop) as runner:
+                runner.run(server.serve(sockets=[listener]))
             return 0 if server.started else 1
         finally:
             CONTROL.unlink(missing_ok=True)

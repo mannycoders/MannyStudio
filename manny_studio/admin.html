@@ -4,27 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Admin · Manny Studio</title>
-  <style>
-    body { font: 1rem system-ui, sans-serif; max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }
-    section { margin: 2rem 0; }
-    form { display: grid; gap: .6rem; margin-bottom: 1.6rem; }
-    [hidden] { display: none; }
-    input, textarea, select, button { font: inherit; padding: .4rem; }
-    label { display: block; }
-    fieldset { display: grid; gap: .6rem; }
-    button { justify-self: start; }
-    details { margin: .7rem 0; }
-    li, pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-    article.integration { border: 1px solid #bbb; padding: .9rem; margin: .9rem 0; }
-    .integration h3 { margin-top: 0; }
-  </style>
+  <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-  <nav><a href="/">Dashboard</a></nav>
-  <h1>Admin console</h1>
-  <p id="notice" role="status"></p>
-  <main>
-    <section>
+  <header class="studio-header"><a class="brand" href="/#overview"><span class="brand-mark" aria-hidden="true">▣</span>MANNY STUDIO</a><span class="system-status" data-offline>Connecting</span></header>
+  <div class="studio-shell"><aside class="studio-nav"><nav aria-label="Studio views"></nav></aside>
+  <main class="studio-content" id="studio-content">
+    <section data-pane="admin"><h1>Studio settings</h1>
+    <details class="panel"><summary>Production preferences</summary>
       <h2>System parameters</h2>
       <form id="parameters">
         <label>Default routing <select id="default_routing">
@@ -46,13 +33,13 @@
         <label>Gemini output tokens <input id="gemini_output" type="number" min="32" max="4096" required></label>
         <button>Save parameters</button>
       </form>
-    </section>
+    </details>
     <section>
       <h2>Providers and credentials</h2>
       <p>Piper runs on CPU with workspace voice models. eSpeak NG remains available. FFmpeg handles previews and exports.</p>
       <p>Placeholders are planning records. Saving one does not connect, install, or activate an integration. Keep API keys out of these fields.</p>
       <button type="button" id="check">Check connections</button>
-      <div id="integrations"></div>
+      <div class="admin-grid">
       <form id="gemini">
         <fieldset>
           <legend>Gemini free API</legend>
@@ -79,9 +66,11 @@
           <label>Cloudflare account ID <input id="cloud-account" pattern="[0-9a-fA-F]{32}" maxlength="32"></label>
           <label>New API token <input id="cloud-token" type="password" maxlength="400" autocomplete="new-password"></label>
           <label><input id="cloud-free" type="checkbox"> This is a dedicated Workers Free account. The scoped token has Workers AI access and Billing Read.</label>
-          <label>Workspace sd-cli path <input id="sd-binary" maxlength="300"></label>
-          <label>Workspace SD 1.5 checkpoint path <input id="sd-model" maxlength="300"></label>
-          <label><input id="sd-fallback" type="checkbox"> Allow local image fallback when cloud is unavailable or cooling down</label>
+          <details><summary>Optional local image fallback</summary>
+            <label>Workspace sd-cli path <input id="sd-binary" maxlength="300"></label>
+            <label>Workspace SD 1.5 checkpoint path <input id="sd-model" maxlength="300"></label>
+            <label><input id="sd-fallback" type="checkbox"> Allow local image fallback when cloud is unavailable or cooling down</label>
+          </details>
           <button>Save media settings</button>
           <button type="button" id="check-cloudflare">Check Workers Free access</button>
           <button type="button" id="clear-media-token">Remove Cloudflare token</button>
@@ -100,15 +89,27 @@
           <button type="button" id="clear-video-key">Remove video key</button>
         </fieldset>
       </form>
+      </div>
+      <details class="panel"><summary>Provider usage and planning</summary><div id="integrations"></div></details>
     </section>
-    <section>
-      <h2>System health</h2>
+    <p id="notice" role="status"></p>
+    </section>
+    <section data-pane="health">
+      <h1>System health</h1>
+      <h2>Service status</h2>
       <button type="button" id="refresh-health">Refresh system health</button>
+      <p id="health-notice" role="status">Loading system health…</p>
       <ul id="system-stats"></ul>
+      <section class="panel" aria-labelledby="health-tools-title">
+        <h2 id="health-tools-title">AI and production tools</h2>
+        <button type="button" id="check-health-tools">Check tool connections</button>
+        <p id="health-tools-notice" role="status">Loading tool status…</p>
+        <div id="health-tools" class="media-grid"></div>
+      </section>
       <h3>Recent incidents</h3>
       <ul id="system-events"></ul>
     </section>
-    <section>
+    <section data-pane="admin">
       <h2>Projects and workflows</h2>
       <form id="project">
         <label>Project name <input id="project-name" maxlength="120" required></label>
@@ -130,7 +131,8 @@
       <button id="refresh" type="button">Refresh workflow status</button>
       <div id="projects"></div>
     </section>
-  </main>
+  </main></div>
+  <script src="/studio/studio.js"></script>
   <script>
     const el = id => document.getElementById(id);
     const tokenSettings = ['ollama_context', 'ollama_output', 'gemini_output'];
@@ -167,7 +169,7 @@
         'App attempts today (UTC): ' + row.attempts_today + ' · All recorded attempts: ' +
         row.attempts_total + ' · Rate-limit responses: ' + row.quota_hits;
       const left = row.local_remaining === null ? '—' : row.local_remaining;
-      return row.state + (row.model ? ' · ' + row.model : '') + '\n' + usage +
+      return providerState(row) + (row.model ? ' · ' + row.model : '') + '\n' + usage +
         '\nProvider quota left: ' + row.provider_remaining + ' · Planning estimate left: ' + left +
         (row.checked_at ? '\nLast provider response: ' + dateTime(row.checked_at) : '') +
         (row.retry_at > Date.now() / 1000 ? '\nNext retry: ' + dateTime(row.retry_at) : '') +
@@ -208,12 +210,20 @@
             button.disabled = false;
           }
         });
-        card.append(node('h3', row.label + ' · ' + row.kind), summary, form);
+        const planning = node('details', '');
+        planning.append(node('summary', 'Optional planning placeholder'), form);
+        card.append(node('h3', row.label), summary, planning);
         return card;
       }));
     }
 
-    async function loadHealth() {
+    let healthRequest;
+    function loadHealth() {
+      if (!healthRequest) healthRequest = updateHealth().finally(() => { healthRequest = null; });
+      return healthRequest;
+    }
+
+    async function updateHealth() {
       const health = await api('admin/health');
       const components = Object.entries(health.components).map(([name, value]) => name + ' · ' + value);
       const queue = Object.entries(health.queue).map(([state, count]) => state + ': ' + count);
@@ -227,6 +237,50 @@
         new Date(event.created_at.replace(' ', 'T') + 'Z').toLocaleString() + ' · ' +
         event.severity + ' · ' + event.area + (event.job_id ? ' · Job #' + event.job_id : '') +
         '\n' + event.reason)) : [node('li', 'No incidents recorded.')]));
+    }
+
+    async function refreshHealth() {
+      const notice = el('health-notice');
+      try {
+        await loadHealth();
+        studioHealth(true);
+        notice.textContent = 'Last updated ' + new Date().toLocaleTimeString();
+      } catch (error) {
+        studioHealth(false);
+        notice.textContent = 'Could not refresh system health. ' + error.message;
+      }
+    }
+
+    let toolHealth;
+    let toolSnapshot;
+    function refreshToolHealth() {
+      if (!toolHealth) toolHealth = updateToolHealth().finally(() => { toolHealth = null; });
+      return toolHealth;
+    }
+
+    async function updateToolHealth() {
+      const notice = el('health-tools-notice');
+      try {
+        const rows = await api('admin/integrations');
+        const snapshot = JSON.stringify(rows);
+        if (snapshot !== toolSnapshot) {
+          const manual = new Set(['google_flow', 'chatgpt_go', 'claude_free']);
+          el('health-tools').replaceChildren(...rows.map(row => {
+            const card = node('article', '');
+            card.className = 'media-shot';
+            const state = manual.has(row.name) ? 'Manual only' : providerState(row);
+            card.append(node('h3', row.label), node('p', state));
+            if (row.checked_at) card.append(node('p', 'Last checked ' + dateTime(row.checked_at)));
+            if (row.retry_at > Date.now() / 1000) card.append(node('p', 'Next retry ' + dateTime(row.retry_at)));
+            if (row.message) card.append(node('p', row.message));
+            return card;
+          }));
+          toolSnapshot = snapshot;
+        }
+        notice.textContent = 'Showing the latest recorded status.';
+      } catch (error) {
+        notice.textContent = 'Could not load tool status. ' + error.message;
+      }
     }
 
     function showGemini(gemini) {
@@ -324,6 +378,7 @@
       return 'Gemini settings saved.';
     });
     action('clear-key', 'click', async () => {
+      if (!window.confirm('Remove the stored Gemini key and disable Gemini?')) return '';
       showGemini(await api('admin/gemini', 'PUT', {clear: true}));
       el('key').value = '';
       el('free-project').checked = false;
@@ -331,7 +386,8 @@
       return 'Gemini disabled and stored key removed.';
     });
     action('media-settings', 'submit', () => saveMediaSettings(false));
-    action('clear-media-token', 'click', () => saveMediaSettings(true));
+    action('clear-media-token', 'click', () =>
+      window.confirm('Remove the stored Cloudflare token?') ? saveMediaSettings(true) : '');
     async function saveVideo(clear) {
       const status = await api('admin/video', 'PUT', {
         key: clear ? '' : el('video-key').value, clear, free_confirmed: el('video-free').checked,
@@ -341,7 +397,8 @@
       return clear ? 'Video key removed.' : 'Video key saved.';
     }
     action('video-settings', 'submit', () => saveVideo(false));
-    action('clear-video-key', 'click', () => saveVideo(true));
+    action('clear-video-key', 'click', () =>
+      window.confirm('Remove the stored BigModel key?') ? saveVideo(true) : '');
     for (const name of ['gemini', 'cloudflare', 'cogvideo']) {
       action('check-' + name, 'click', async () => {
         const result = await api('admin/providers/' + name + '/check', 'POST');
@@ -378,16 +435,39 @@
       await loadProjects();
       return 'Workflow status refreshed.';
     });
-    action('refresh-health', 'click', async () => {
-      await Promise.all([loadHealth(), loadIntegrations()]);
-      return 'System health refreshed.';
+    el('refresh-health').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      el('health-notice').textContent = 'Refreshing system health…';
+      try { await Promise.all([refreshHealth(), refreshToolHealth()]); }
+      finally { button.disabled = false; }
     });
-    Promise.all([loadSettings(), loadProjects(), loadIntegrations(), loadHealth(),
+    el('check-health-tools').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      const notice = el('health-tools-notice');
+      button.disabled = true;
+      notice.textContent = 'Checking tool connections…';
+      try {
+        await api('providers/check', 'POST');
+        await refreshToolHealth();
+      } catch (error) {
+        notice.textContent = 'Could not check tool connections. ' + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    Promise.all([loadSettings(), loadProjects(), loadIntegrations(),
       api('admin/media').then(showMediaSettings)])
       .catch(error => { el('notice').textContent = error.message; });
-    setInterval(() => loadHealth().catch(error => {
-      el('system-stats').replaceChildren(node('li', 'Health check failed: ' + error.message));
-    }), 5000);
+    refreshHealth();
+    function refreshVisibleTools() {
+      if (!el('health-tools').closest('[data-pane]').hidden && !el('check-health-tools').disabled) {
+        return refreshToolHealth();
+      }
+    }
+    refreshVisibleTools();
+    addEventListener('hashchange', refreshVisibleTools);
+    studioPoll(() => Promise.all([refreshHealth(), refreshVisibleTools()]), 5000);
   </script>
 </body>
 </html>

@@ -11,6 +11,36 @@ PRICING = "https://docs.bigmodel.cn/cn/guide/start/pricing"
 MODEL = "cogvideox-flash"
 
 
+def video_prompt(prompt, has_frame=False):
+    clean = " ".join(prompt.split())
+    if has_frame:
+        clean += " Identity: Preserve the start frame subject, clothing, colors and environment."
+    if len(clean) <= 512:
+        return clean
+    sections = re.split(r"(?i)\b(Style:|Framing:|Setting:|Action:|Visual direction:|Keep character design:|Sound:|Identity:)\s*", clean)
+    fields = {key.lower(): value.strip() for key, value in zip(sections[1::2], sections[2::2])}
+    budgets = {"action:": 112, "keep character design:": 100, "identity:": 77, "framing:": 64, "setting:": 65,
+               "visual direction:": 80, "style:": 54}
+    output = []
+    remaining = 512
+    prioritized = [(key, fields.get(key)) for key in budgets]
+    if not fields:
+        prioritized = [("shot:", clean), *prioritized]
+    for key, value in prioritized:
+        if not value:
+            continue
+        limit = min(budgets.get(key, 512), remaining) - len(key) - 2
+        if limit < 12:
+            break
+        if len(value) > limit:
+            value = (value[:limit + 1].rsplit(" ", 1)[0]
+                     if " " in value[:limit + 1] else value[:limit]).rstrip(" ,.;")
+        clause = f"{key.capitalize()} {value}"
+        output.append(clause)
+        remaining -= len(clause) + 1
+    return " ".join(output)
+
+
 class PricingRows(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -78,7 +108,7 @@ class FreeVideo:
             raise ProviderError("unavailable", "Could not verify that CogVideoX-Flash is currently free.", 600)
 
     def submit(self, prompt, request_id, source=None):
-        payload = {"model": MODEL, "prompt": prompt[:512], "request_id": request_id}
+        payload = {"model": MODEL, "prompt": video_prompt(prompt, source is not None), "request_id": request_id}
         if source:
             if source.mime not in {"image/png", "image/jpeg"} or source.path.stat().st_size > 5_000_000:
                 raise ProviderError("rejected", "Start frames must be PNG or JPEG under 5 MB.")

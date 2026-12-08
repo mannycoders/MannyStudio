@@ -126,7 +126,7 @@ class Media:
             if not 1 <= shot <= len(shots):
                 raise ValueError("Invalid storyboard shot.")
             panel = shots[shot - 1]
-            prompt = f"Shot {shot}. {panel['framing']} Setting: {panel['setting']} Action: {panel['action']}"
+            prompt = f"Shot {shot}. Framing: {panel['framing']} Setting: {panel['setting']} Action: {panel['action']}"
             prompt += f" Visual direction: {prompts[shot - 1]}"
             if kind == "video":
                 prompt += f" Sound: {panel['audio']}"

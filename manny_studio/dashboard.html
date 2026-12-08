@@ -4,36 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Manny Studio</title>
-  <style>
-    body { font: 1rem system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; }
-    section { margin: 2rem 0; }
-    textarea { display: block; box-sizing: border-box; width: 100%; margin: .5rem 0 1rem; }
-    button, select, textarea { font: inherit; padding: .4rem; }
-    li { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-    #notice { min-height: 1.5rem; }
-    input, label { font: inherit; }
-    #production-form { display: grid; gap: .5rem; }
-    #production-form button { justify-self: start; }
-    .production { padding: .8rem 0; border-top: 1px solid #bbb; }
-    .production details { margin: .6rem 0; }
-    .production pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .production summary { cursor: pointer; }
-    .media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
-    .media-shot { border: 1px solid #bbb; border-radius: .35rem; padding: .75rem; }
-    .media-shot h5 { margin: 0 0 .5rem; font-size: 1rem; }
-    .media-shot button, .media-shot select { margin: .25rem .25rem .25rem 0; }
-    .media-shot img, .media-shot video { width: 100%; display: block; margin: .5rem 0; }
-    .media-shot audio { width: 100%; margin: .5rem 0; }
-    .media-shot a { display: inline-block; margin-right: .5rem; }
-    .reference-picker > div { display: inline-flex; gap: .35rem; align-items: center; margin-right: .65rem; }
-  </style>
+  <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-  <main>
-    <h1>Manny Studio</h1>
-    <nav><a href="/admin">Admin console</a></nav>
-    <section>
-      <h2>Production projects</h2>
+  <header class="studio-header"><a class="brand" href="/#overview"><span class="brand-mark" aria-hidden="true">▣</span>MANNY STUDIO</a><span class="system-status" data-offline>Connecting</span></header>
+  <div class="studio-shell"><aside class="studio-nav"><nav aria-label="Studio views"></nav></aside>
+  <main class="studio-content" id="studio-content">
+    <section data-pane="overview">
+      <p class="eyebrow">Studio workspace</p><h1>Your creative workspace</h1>
+      <div class="create-banner"><div><h2>Create a production</h2><p>Shorts, series and movies</p></div>
+        <button class="primary" type="button" data-create>Create production</button></div>
+      <div class="metrics" id="studio-metrics"></div>
+      <h2>Recent productions</h2><div class="overview-list" id="studio-recent"><p>Loading productions…</p></div>
+      <section class="panel"><h2>Provider availability</h2><div id="studio-provider-summary"></div></section>
+    </section>
+    <section data-pane="productions">
+      <header class="section-head"><h1>Productions</h1><button class="primary" type="button" data-create>Create production</button></header>
+      <div class="toolbar"><input id="production-search" type="search" placeholder="Search productions" aria-label="Search productions">
+        <select id="production-filter" aria-label="Filter productions"><option value="">All statuses</option><option value="active">In progress</option><option value="waiting">Needs attention</option><option value="completed">Completed</option></select></div>
+      <div id="productions"><p>Loading productions?</p></div>
+    </section>
+    <section data-pane="assets"><h1>Assets</h1><div id="gallery-assets" class="media-grid"></div></section>
+    <section data-pane="exports"><h1>Exports</h1><div id="gallery-exports" class="media-grid"></div></section>
+    <dialog id="production-dialog"><header class="section-head"><h2>Create a production</h2><button type="button" id="close-create">Close</button></header>
       <form id="production-form">
         <label for="production-project">Project</label>
         <select id="production-project"><option value="">Create a new project</option></select>
@@ -67,7 +60,9 @@
         </select>
         <label><input id="production-research" type="checkbox" checked> Search public catalogs with this topic</label>
         <details>
-          <summary>Workflow options</summary>
+          <summary>Advanced options</summary>
+          <label for="production-size">Final export quality</label>
+          <select id="production-size"><option value="720">720p</option><option value="1080">1080p</option></select>
           <label><input id="production-full" type="checkbox" checked> Run through MP4 export</label>
           <label for="production-routing">Agent execution</label>
           <select id="production-routing">
@@ -80,18 +75,27 @@
           </select>
           <label><input id="production-assets" type="checkbox"> Queue images for storyboard-only workflows</label>
           <label>Target chapter length in seconds <input id="production-chapters" type="number" min="60" max="300" value="180" required></label>
-          <label><input id="production-references" type="checkbox"> Send approved project references to the selected AI image provider</label>
+          <label><input id="production-references" type="checkbox"> Use approved project references and existing shot start frames with supported providers</label>
         </details>
-        <button type="submit">Create Production</button>
+        <p id="create-error" role="alert" hidden></p>
+        <button class="primary" type="submit">Create production</button>
       </form>
-      <p id="production-notice" role="status"></p>
+    </dialog>
+    <p id="production-notice" role="status"></p>
+    <section data-pane="queue"><h1>Queue</h1>
+      <div class="toolbar"><select id="queue-filter" aria-label="Queue state">
+        <option value="">All pending work</option><option value="running">Active</option>
+        <option value="queued">Queued</option><option value="paused">Paused or waiting for quota</option>
+        <option value="awaiting_input">Manual action</option><option value="failed">Failed</option>
+      </select></div>
+      <div id="studio-queue" class="overview-list"></div>
       <section aria-labelledby="pending-title">
         <h3 id="pending-title">Pending actions</h3>
         <div id="pending-actions" aria-live="polite"></div>
       </section>
-      <div id="productions"></div>
-    </section>
-    <section>
+
+    <details class="panel">
+      <summary>Provider and text tools</summary>
       <h2>AI providers</h2>
       <button id="check" type="button">Check connections</button>
       <ul id="providers"></ul>
@@ -101,8 +105,6 @@
         <p>Configure Gemini in <a href="/admin">Admin</a> with a dedicated Google AI Studio Free project that has Cloud Billing disabled.</p>
         <p>ChatGPT Go and Claude Free are unavailable for automated generation here.</p>
       </details>
-    </section>
-    <section>
       <h2>Generate text</h2>
       <form id="form">
         <label for="prompt">Prompt</label>
@@ -116,12 +118,14 @@
         <button type="submit">Queue job</button>
       </form>
       <p id="notice" role="status"></p>
-    </section>
+    </details>
     <section>
       <h2>Recent jobs</h2>
       <ul id="jobs"></ul>
     </section>
-  </main>
+    </section>
+  </main></div>
+  <script src="/studio/studio.js"></script>
   <script src="/media.js"></script>
   <script src="/post.js"></script>
   <script>
@@ -132,7 +136,8 @@
       const response = await fetch('/api/' + path, options);
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
-        throw new Error(error.detail || 'Request failed (HTTP ' + response.status + ').');
+        const detail = Array.isArray(error.detail) ? error.detail.map(item => item.msg).join(' ') : error.detail;
+        throw new Error(detail || 'The request could not finish. Try again or check System Health.');
       }
       return response.json();
     }
@@ -146,16 +151,24 @@
     }
 
     function showProviders(rows) {
+      updateCollection('studio-provider-summary', rows.filter(row =>
+        ['ollama','gemini','cloudflare','cogvideo','piper','ffmpeg'].includes(row.name)), entries =>
+        entries.map(row => element('p', row.name + ' · ' + providerState(row))));
       list('providers', rows.map(row => {
         const retry = row.retry_at > Date.now() / 1000 ? ' · Retry after ' + date(row.retry_at) : '';
-        return row.name + ' · ' + row.model + ' · ' + row.state + retry +
+        return row.name + ' · ' + row.model + ' · ' + providerState(row) + retry +
           '\nGeneration attempts: ' + row.attempts + ' · Quota responses: ' + row.quota_hits +
           (['gemini', 'cloudflare', 'cogvideo'].includes(row.name) ? ' · Completed jobs: ' + row.generated : '') +
           (row.message ? '\n' + row.message : '');
       }));
     }
 
-    async function refresh() {
+    let jobRefresh;
+    function refresh() {
+      if (!jobRefresh) jobRefresh = refreshJobs().finally(() => { jobRefresh = null; });
+      return jobRefresh;
+    }
+    async function refreshJobs() {
       const [providers, jobs] = await Promise.all([api('providers'), api('jobs')]);
       showProviders(providers);
       list('jobs', jobs.length ? jobs.map(job => {
@@ -177,8 +190,8 @@
     }
 
     const productionDrafts = new Map();
-    let displayedProductions = '';
     const modeNames = {short: 'Short video', series: 'Animated series episode', movie: 'Movie sequence'};
+    const stateNames = {awaiting_input:'Needs input', waiting:'Waiting to retry', chapter_ready:'Chapter ready'};
     let pendingProduction = null;
 
     function renderAutomation(run, open) {
@@ -203,7 +216,8 @@
       progress.value = auto.state === 'completed' ? auto.expected : Math.min(auto.completed, auto.expected);
       progress.max = auto.expected;
       progress.setAttribute('aria-label', 'Overall production progress');
-      cards.append(progress, element('p', progress.value + ' of ' + auto.expected + ' tasks'));
+      cards.append(progress, element('p', progress.value + ' of ' + auto.expected +
+        (auto.estimated ? ' estimated tasks' : ' tasks') + ' · ' + (auto.spec.final_size || 540) + 'p final'));
       if (auto.activity) cards.append(element('p', 'Current activity — ' + label(auto.activity)));
       for (const needed of auto.required) cards.append(element('p', needed));
       if (!['completed', 'cancelled', 'chapter_ready'].includes(auto.state) && !auto.spec.root_id) {
@@ -236,12 +250,14 @@
 
     async function updateProjectChoices() {
       const select = byId('production-project');
-      const selected = select.value;
+      const selected = select.value || localStorage.getItem('studio-project') || '';
       const projects = await api('production-projects');
       select.replaceChildren(new Option('Create a new project', ''),
         ...projects.map(project => new Option(project.name, project.id)));
       if (projects.some(project => String(project.id) === selected)) select.value = selected;
     }
+    byId('production-project').addEventListener('change', event =>
+      localStorage.setItem('studio-project',event.target.value));
 
     function postJson(body) {
       return {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
@@ -294,7 +310,167 @@
       return {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file};
     }
 
+    for (const button of document.querySelectorAll('[data-create]')) {
+      button.onclick = () => byId('production-dialog').showModal();
+    }
+    byId('close-create').onclick = () => byId('production-dialog').close();
+    for (const name of ['mode','language','layout','size','style','visuals','duration','chapters']) {
+      const control = byId('production-' + name);
+      const key = 'studio-preference-' + name;
+      const saved = localStorage.getItem(key);
+      if (saved) control.value = saved;
+      control.addEventListener('change',() => localStorage.setItem(key,control.value));
+    }
+    const productionCache = new Map();
+    const collectionCache = new Map();
     let displayedActions;
+    function stateOf(run) {
+      return run.automation?.state || (run.outcome === 'approved' ? 'completed' : run.outcome)
+        || run.stages.find(stage => stage.state !== 'completed')?.state || 'queued';
+    }
+    function busy(node) {
+      return node.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,button')
+        || [...node.querySelectorAll('input[type=file]')].some(input => input.files.length || input.disabled)
+        || [...node.querySelectorAll('video,audio')].some(media => !media.paused || media.seeking || (media.currentTime > 0 && !media.ended));
+    }
+    function updateCollection(id, data, build) {
+      const node = byId(id);
+      const snapshot = JSON.stringify(data);
+      if (collectionCache.get(id) !== snapshot && !busy(node)) {
+        node.replaceChildren(...build(data));
+        collectionCache.set(id, snapshot);
+      }
+    }
+    function productionTab(block, panels) {
+      const tabs = element('div');
+      tabs.className = 'tabs';
+      tabs.setAttribute('role','tablist');
+      const content = Object.entries(panels);
+      const key = 'studio-tab-' + block.id;
+      const choose = label => {
+        localStorage.setItem(key,label);
+        content.forEach(([name, pane], index) => {
+          pane.hidden = name !== label;
+          tabs.children[index].setAttribute('aria-selected', String(name === label));
+        });
+      };
+      for (const [name, pane] of content) {
+        const button = element('button',name);
+        button.type = 'button';
+        button.setAttribute('role','tab');
+        pane.setAttribute('role','tabpanel');
+        button.onclick = () => choose(name);
+        tabs.append(button);
+      }
+      block.append(tabs,...content.map(([,pane]) => pane));
+      const saved = localStorage.getItem(key);
+      choose(panels[saved] ? saved : content[0][0]);
+    }
+    function formatted(value) {
+      if (Array.isArray(value)) {
+        const items = element('ul');
+        for (const item of value) {
+          const entry = element('li');
+          entry.append(formatted(item));
+          items.append(entry);
+        }
+        return items;
+      }
+      if (value && typeof value === 'object') {
+        const fields = element('dl');
+        fields.className = 'definition';
+        for (const [key, item] of Object.entries(value)) {
+          const description = element('dd');
+          description.append(formatted(item));
+          fields.append(element('dt',key.replaceAll('_',' ')),description);
+        }
+        return fields;
+      }
+      return element('span',value == null ? '' : String(value));
+    }
+    function rawOutput(value) {
+      const details = element('details');
+      details.append(element('summary','Technical data'),element('pre',JSON.stringify(value,null,2)));
+      return details;
+    }
+    let latestProductions = [];
+    function renderQueue(runs) {
+      const state = byId('queue-filter').value;
+      const tasks = runs.flatMap(run => [...run.stages, ...run.assets].filter(task =>
+        !['completed','cancelled'].includes(task.state) &&
+        (!state || task.state === state || (state === 'failed' && task.state === 'blocked')))
+        .map(task => ({...task, name:run.name, workflow:run.id})));
+      updateCollection('studio-queue',[...new Map(tasks.map(task => [task.id,task])).values()],rows =>
+        rows.length ? rows.map(task => {
+          const row = element('article');
+          row.className = 'panel';
+          row.append(productionLink(task.name,'production-' + task.workflow),
+            element('h3',(task.label || task.kind) + (task.shot ? ' · Shot ' + task.shot : '')),
+            element('p',task.state.replaceAll('_',' ') +
+              (task.ready_at > Date.now() / 1000 ? ' · Retry ' + date(task.ready_at) : '') +
+              (task.message ? ' · ' + task.message : '')));
+          return row;
+        }) : [element('p','No tasks match this view.')]);
+    }
+    byId('queue-filter').addEventListener('change',() => renderQueue(latestProductions));
+    function renderCollections(runs) {
+      updateCollection('studio-metrics', [
+        ['Projects', new Set(runs.map(run => run.project_id ?? run.id)).size],
+        ['Active', runs.filter(run => !['completed','cancelled'].includes(stateOf(run))).length],
+        ['Exports', runs.flatMap(run => run.assets).filter(asset => asset.kind === 'export' && asset.state === 'completed').length],
+      ], rows => rows.map(([label,value]) => {
+        const card = element('article');
+        card.className = 'metric';
+        card.append(element('strong',String(value)),element('span',label));
+        return card;
+      }));
+      const recent = runs.slice(0,6).map(run => ({
+        id:run.id, name:run.name, mode:run.mode, state:stateOf(run), automation:run.automation,
+        thumb:run.assets.find(asset => asset.kind === 'image' && asset.state === 'completed'),
+      }));
+      updateCollection('studio-recent', recent, rows => rows.length ? rows.map(run => {
+        const row = productionLink('', 'production-' + run.id);
+        row.className = 'overview-row';
+        const image = run.thumb ? element('img') : element('span','▤');
+        image.className = 'thumb';
+        if (run.thumb) { image.src = assetUrl(run.thumb.id); image.alt = ''; }
+        const body = element('div');
+        const state = element('span',run.state === 'awaiting_input' && run.automation?.pending.some(task =>
+          task.kind === 'video' && task.state === 'awaiting_input') ? 'Waiting for clips'
+          : stateNames[run.state] || run.state.charAt(0).toUpperCase() + run.state.slice(1));
+        state.className = run.state === 'completed' ? 'good' : run.state === 'awaiting_input' ? 'warn' : 'muted';
+        const seconds = run.automation?.spec.total_duration || run.automation?.spec.duration;
+        body.append(element('h3',run.name),element('p',modeNames[run.mode] + (seconds ? ' · ' + seconds + ' seconds' : '')),state);
+        if (run.automation && run.state !== 'completed') {
+          const progress = element('progress');
+          progress.max = Math.max(1,run.automation.expected);
+          progress.value = run.automation.completed;
+          progress.setAttribute('aria-label','Production progress');
+          body.append(progress);
+        }
+        row.append(image,body);
+        return row;
+      }) : [element('p','Create a production to get started.')]);
+      for (const [id,exportsOnly] of [['gallery-assets',false],['gallery-exports',true]]) {
+        const assets = runs.flatMap(run => run.assets.filter(asset => asset.state === 'completed' &&
+          (exportsOnly ? asset.kind === 'export' : ['image','reference','video','speech','music','effect'].includes(asset.kind)))
+          .map(asset => ({...asset, workflow:run.id, name:run.name})));
+        updateCollection(id,[...new Map(assets.map(asset => [asset.id, asset])).values()],items => items.length ? items.map(asset => {
+          const card = element('article');
+          card.className = 'panel gallery-card';
+          const player = ['speech','music','effect','video','export'].includes(asset.kind)
+            ? element(['video','export'].includes(asset.kind) ? 'video' : 'audio') : element('img');
+          player.src = assetUrl(asset.id);
+          if (player instanceof HTMLMediaElement) { player.controls = true; player.preload = 'none'; }
+          else { player.loading = 'lazy'; player.alt = asset.label || 'Production asset'; }
+          card.append(element('h3',asset.name),
+            element('p',(asset.kind === 'export' ? 'MP4 export' : ['image','reference','video'].includes(asset.kind) ? visualOrigin(asset) : asset.kind) + ' · Version #' + asset.id),player,
+            productionLink('Open production','production-' + asset.workflow),document.createTextNode(' · '),
+            postDownload('Download',assetUrl(asset.id)));
+          return card;
+        }) : [element('p',exportsOnly ? 'Completed videos will appear here.' : 'Production media will appear here.')]);
+      }
+    }
     function productionLink(label, id) {
       const link = element('a', label);
       link.href = '#' + id;
@@ -302,7 +478,7 @@
     }
     function renderPending(actions) {
       const snapshot = JSON.stringify(actions);
-      if (snapshot === displayedActions) return;
+      if (snapshot === displayedActions || busy(byId('pending-actions'))) return;
       displayedActions = snapshot;
       const items = element('ul');
       for (const task of actions.jobs) {
@@ -335,18 +511,31 @@
       byId('pending-actions').replaceChildren(items.children.length ? items : element('p', 'No actions required.'));
     }
 
-    async function refreshProductions() {
+    let refreshInFlight;
+    function refreshProductions() {
+      if (!refreshInFlight) refreshInFlight = loadProductions().finally(() => { refreshInFlight = null; });
+      return refreshInFlight;
+    }
+    async function loadProductions() {
       const [productions, actions] = await Promise.all([api('productions'), api('pending-actions')]);
       renderPending(actions);
-      const snapshot = JSON.stringify(productions);
-      if (snapshot === displayedProductions) return;
-      displayedProductions = snapshot;
+      latestProductions = productions;
+      renderCollections(productions);
+      renderQueue(productions);
       const container = byId('productions');
       const open = new Set([...container.querySelectorAll('details[open]')].map(item => item.id));
-      container.replaceChildren(...productions.map(run => {
+      container.querySelector(':scope > p')?.remove();
+      for (const run of productions) {
+        const previous = productionCache.get(run.id);
+        const snapshot = JSON.stringify(run);
+        if (previous && (previous.snapshot === snapshot || busy(previous.block))) continue;
         const block = element('article');
         block.id = 'production-' + run.id;
         block.className = 'production';
+        block.dataset.name = (run.name + ' ' + run.topic).toLowerCase();
+        block.dataset.state = stateOf(run);
+        const panels = { 'Screenplay': element('section'), 'Storyboard': element('section'),
+          'Characters': element('section'), 'Agents': element('section') };
         const completed = run.stages.filter(stage => stage.state === 'completed').length;
         const current = run.stages.find(stage => stage.state !== 'completed');
         const state = run.outcome || current?.state || 'queued';
@@ -364,8 +553,8 @@
           const memory = element('details');
           memory.id = 'production-memory-' + run.id;
           memory.open = open.has(memory.id);
-          memory.append(element('summary', 'Project memory'), element('pre', JSON.stringify(run.memory, null, 2)));
-          block.append(memory);
+          memory.append(element('summary', 'Project memory'),formatted(run.memory),rawOutput(run.memory));
+          panels.Characters.append(memory);
         }
         for (const stage of run.stages) {
           const details = element('details');
@@ -383,25 +572,55 @@
               }
               details.append(shots);
             } else {
-              details.append(element('pre', JSON.stringify(stage.result, null, 2)));
+              details.append(formatted(stage.result));
             }
+            details.append(rawOutput(stage.result));
           }
           if (stage.state === 'awaiting_input') details.append(handoff(stage));
-          block.append(details);
+          const tab = {writer:'Screenplay', storyboard:'Storyboard', prompts:'Storyboard', design:'Characters', continuity:'Characters'};
+          panels[tab[stage.agent] || 'Agents'].append(details);
         }
         const boards = run.stages.filter(stage => stage.agent === 'storyboard' && stage.state === 'completed');
         if (run.outcome === 'approved' && boards.length) {
-          block.append(renderMedia(run, boards.at(-1).result.shots, open));
-          block.append(renderPost(run, boards.at(-1).result.shots, open));
+          panels.Assets = renderMedia(run, boards.at(-1).result.shots, open);
+          panels['Audio & export'] = renderPost(run, boards.at(-1).result.shots, open);
         }
-        return block;
-      }));
+        for (const pane of Object.values(panels)) {
+          if (!pane.children.length) pane.append(element('p','This stage has no output yet.'));
+        }
+        productionTab(block,panels);
+        if (previous) previous.block.replaceWith(block);
+        else container.append(block);
+        productionCache.set(run.id,{block,snapshot});
+      }
+      for (const [id,previous] of productionCache) {
+        if (!productions.some(run => run.id === id)) {
+          previous.block.remove();
+          productionCache.delete(id);
+        }
+      }
+      if (!productions.length) container.append(element('p','Create a production to get started.'));
+      filterProductions();
     }
+    function filterProductions() {
+      const query = byId('production-search').value.trim().toLowerCase();
+      const filter = byId('production-filter').value;
+      for (const {block} of productionCache.values()) {
+        const state = block.dataset.state;
+        const status = filter === 'active' ? !['completed','cancelled'].includes(state)
+          : filter === 'waiting' ? ['awaiting_input','waiting','failed','paused'].includes(state)
+          : !filter || filter === state;
+        block.hidden = !status || !block.dataset.name.includes(query);
+      }
+    }
+    byId('production-search').addEventListener('input',filterProductions);
+    byId('production-filter').addEventListener('change',filterProductions);
 
     byId('production-form').addEventListener('submit', async event => {
       event.preventDefault();
       const button = event.submitter;
       button.disabled = true;
+      byId('create-error').hidden = true;
       try {
         const payload = {
           project_id: Number(byId('production-project').value) || null,
@@ -414,6 +633,7 @@
           visual_style: byId('production-style').value,
           visual_mode: byId('production-visuals').value,
           chapter_length: Number(byId('production-chapters').value),
+          final_size: Number(byId('production-size').value),
           reuse_references: byId('production-references').checked,
         };
         const signature = JSON.stringify(payload);
@@ -422,13 +642,18 @@
         }
         const run = await api('productions', postJson({...payload, request_key: pendingProduction.key}));
         pendingProduction = null;
+        byId('production-dialog').close();
+        location.hash = 'productions';
         byId('production-notice').textContent = 'Production queued.';
         byId('production-name').value = '';
         byId('production-topic').value = '';
         await Promise.all([refreshProductions(), updateProjectChoices()]);
         byId('production-project').value = run.project_id;
+        localStorage.setItem('studio-project',String(run.project_id));
       } catch (error) {
         byId('production-notice').textContent = error.message;
+        byId('create-error').textContent = error.message;
+        byId('create-error').hidden = false;
       } finally {
         button.disabled = false;
       }
@@ -466,11 +691,15 @@
     });
 
     api('settings').then(settings => { byId('routing').value = settings.default_routing; }).catch(showError);
-    refresh().catch(showError);
-    setInterval(() => refresh().catch(showError), 3000);
+
     function productionError(error) { byId('production-notice').textContent = error.message; }
     Promise.all([refreshProductions(), updateProjectChoices()]).catch(productionError);
-    setInterval(() => refreshProductions().catch(productionError), 3000);
+    async function refreshStudio() {
+      try { await Promise.all([refresh(), refreshProductions()]); studioHealth(true); }
+      catch (error) { studioHealth(false); productionError(error); }
+    }
+    refreshStudio();
+    studioPoll(refreshStudio, 4500);
   </script>
 </body>
 </html>

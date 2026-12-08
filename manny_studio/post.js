@@ -94,7 +94,8 @@ function voicePanel(run, draft, open) {
 
 function renderPost(run, shots, open) {
   const draft = postDrafts.get(run.id) || {
-    language: 'en', layout: 'horizontal', size: '720', transition: 'fade',
+    language: run.automation?.spec.language || 'en', layout: run.automation?.spec.layout || 'horizontal',
+    size: String(run.automation?.spec.final_size || 720), transition: 'fade',
     music: 'builtin', effect: '', scripts: {}, visuals: {}, variant: 'm1',
   };
   postDrafts.set(run.id, draft);
@@ -109,15 +110,15 @@ function renderPost(run, shots, open) {
   const controls = [
     ['Language', [['English', 'en'], ['Hindi', 'hi']], 'language'],
     ['Format', [['Horizontal', 'horizontal'], ['Vertical', 'vertical'], ['Square', 'square']], 'layout'],
-    ['Short edge', [['540 px', '540'], ['720 px', '720'], ['1080 px', '1080']], 'size'],
+    ['Final resolution', [['720p', '720'], ['1080p', '1080']], 'size'],
     ['Transitions', [['Fade at cuts', 'fade'], ['Straight cuts', 'cut']], 'transition'],
   ];
   for (const [label, values, key] of controls) {
     section.append(postOptions(label, values, draft[key], value => {
       draft[key] = value;
       if (key === 'language') {
-        displayedProductions = '';
-        refreshProductions().catch(productionError);
+        productionCache.get(run.id).snapshot = '';
+        document.activeElement.addEventListener('blur', () => refreshProductions().catch(productionError), {once:true});
       }
     }));
   }
@@ -161,7 +162,7 @@ function renderPost(run, shots, open) {
           {speaker: line.slice(0, split).trim(), text: line.slice(split + 1).trim()};
       });
       await post({action: 'speech', shot: number, lines: lines.length ? lines : null});
-    }), mediaButton('Render scene preview', () => post({action: 'segment', shot: number})));
+    }), mediaButton('Render 540p scene preview', () => post({action: 'segment', shot: number, size: 540})));
     for (const kind of ['speech', 'segment']) {
       const latest = jobs.find(job => job.kind === kind);
       const finished = jobs.find(job => job.kind === kind && job.state === 'completed');
@@ -172,6 +173,12 @@ function renderPost(run, shots, open) {
         audio.preload = 'none';
         audio.src = assetUrl(finished.id);
         card.append(audio);
+        if (run.automation && jobOptions(finished).target_frames) {
+          card.append(mediaButton('Use narration in production', async () => {
+            await api('productions/' + run.id + '/version/' + finished.id, postJson({}));
+            byId('production-notice').textContent = 'Narration selected. The affected scene and next export will rebuild.';
+          }));
+        }
       }
       if (finished && kind === 'segment') {
         const visual = run.assets.find(asset => asset.id === jobOptions(finished).visual_id);

@@ -101,6 +101,7 @@ class Engine:
                 **config, "name": name, "label": label, "kind": kind,
                 "state": status["state"] if status else ("manual" if name == "google_flow" else "planned"),
                 "model": status["model"] if status else None,
+                "generated": status["generated"] if status else 0,
                 "message": status["message"] if status else (
                     "Use Flow in your browser and import the downloaded result." if name == "google_flow" else ""
                 ),

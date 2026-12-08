@@ -191,6 +191,27 @@ function renderMedia(run, shots, open) {
     card.append(element('h5', 'Shot ' + number), element('p', shot.action));
     if (image) card.append(element('p', visualOrigin(image)), assetPreview(image), mediaLink('Open image', assetUrl(image.id)));
     if (clip) card.append(element('p', visualOrigin(clip)), assetPreview(clip), mediaLink('Open clip', assetUrl(clip.id)));
+    const completed = assets.filter(asset => asset.state === 'completed');
+    if (completed.length) {
+      const history = element('details');
+      history.id = 'visual-history-' + run.id + '-' + number;
+      history.open = open.has(history.id);
+      history.append(element('summary', 'Version history (' + completed.length + ')'));
+      for (const asset of completed) {
+        const item = element('p');
+        item.append(mediaLink(visualOrigin(asset) + ' · #' + asset.id, assetUrl(asset.id)));
+        if (run.automation && (run.automation.spec.visual_mode === 'cinematic'
+          ? asset.kind === 'video' && asset.provider !== 'ffmpeg'
+          : run.automation.spec.visual_mode === 'ai_stills' ? asset.kind === 'image' && asset.provider !== 'story_card' : true)) {
+          item.append(mediaButton('Use this version', async () => {
+            await api(base + '/version/' + asset.id, postJson({}));
+            byId('production-notice').textContent = 'Visual selected. The affected scene and next export will rebuild.';
+          }));
+        }
+        history.append(item);
+      }
+      card.append(history);
+    }
     card.append(mediaButton(image ? 'Regenerate image' : 'Queue image', () => create({
       kind: 'image', shot: number, route: draft.route, references: chosenReferences(), regenerate: true,
     })), mediaButton('Import image', () => create({
@@ -218,15 +239,6 @@ function renderMedia(run, shots, open) {
         (asset.message ? ' · ' + asset.message : '') +
         (asset.ready_at > Date.now() / 1000 ? ' · Retry ' + new Date(asset.ready_at * 1000).toLocaleString() : '')));
       if (asset.state === 'awaiting_input') card.append(manualAsset(asset, open));
-    }
-    const earlier = assets.filter(asset => asset.state === 'completed' && asset !== image && asset !== clip);
-    if (earlier.length) {
-      const history = element('details');
-      history.id = 'media-history-' + run.id + '-' + number;
-      history.open = open.has(history.id);
-      history.append(element('summary', 'Earlier versions'));
-      for (const asset of earlier) history.append(mediaLink(asset.kind + ' #' + asset.id, assetUrl(asset.id)));
-      card.append(history);
     }
     grid.append(card);
   });
