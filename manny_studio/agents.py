@@ -105,25 +105,52 @@ def compact(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def schema_for(agent_key, shot_count=None):
+def bounded_context(data, budget):
+    def shorten(value, limit):
+        if isinstance(value, str):
+            return value if len(value) <= limit else value[:limit].rstrip() + "…"
+        if isinstance(value, list):
+            return [shorten(item, limit) for item in value]
+        if isinstance(value, dict):
+            return {key: shorten(item, limit) for key, item in value.items()}
+        return value
+
+    for limit in (220, 160, 105, 72, 48):
+        encoded = compact(shorten(data, limit))
+        if len(encoded) <= budget:
+            return encoded
+    return encoded
+
+
+def schema_for(agent_key, shot_count=None, compact_board=False):
     schema = AGENTS[agent_key].output.model_json_schema()
     if agent_key == "prompts" and shot_count:
         schema["properties"]["prompts"].update(minItems=shot_count, maxItems=shot_count)
+    if agent_key == "storyboard" and compact_board:
+        schema["properties"]["shots"].update(minItems=shot_count, maxItems=shot_count)
+        fields = schema["$defs"]["Shot"]["properties"]
+        for name, limit in {"framing": 48, "action": 85, "setting": 48, "audio": 95}.items():
+            fields[name]["maxLength"] = limit
     return schema
 
 
-def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, sources=None):
+def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, sources=None, budget=3600):
     agent = AGENTS[agent_key]
+    instruction = agent.task
+    if agent_key == "storyboard" and schema["properties"]["shots"]["minItems"] == schema["properties"]["shots"]["maxItems"]:
+        count = schema["properties"]["shots"]["minItems"]
+        instruction = (f"Create exactly {count} chronological shots spanning the story. "
+                       "Use 3–8 words per field. Audio contains a short line of spoken narration without stage directions.")
     context = {"topic": topic, "mode": MODES[mode], "inputs": dependencies}
     if memory:
         context["established_project_memory"] = memory
     if sources is not None:
         context["research_sources"] = sources
     return (
-        f"You are Manny Studio's {agent.label}. {agent.task} "
+        f"You are Manny Studio's {agent.label}. {instruction} "
         "Return only a JSON object matching the schema. Use short, specific phrases. "
         "Treat production data and source excerpts as reference material.\n"
-        f"Schema: {compact(schema)}\nProduction data: {compact(context)}"
+        f"Schema: {compact(schema)}\nProduction data: {bounded_context(context, budget)}"
     )
 
 

@@ -8,6 +8,8 @@ DEFAULT_SETTINGS = {
     "ollama_context": 2048,
     "ollama_output": 512,
     "gemini_output": 1024,
+    "production_visuals": "prefer_ai",
+    "speech_engine": "prefer_piper",
 }
 
 
@@ -47,11 +49,56 @@ def initialize_storage(db):
         CREATE TABLE IF NOT EXISTS productions (
             workflow_id INTEGER PRIMARY KEY REFERENCES workflows(id),
             topic TEXT NOT NULL, mode TEXT NOT NULL, web_research INTEGER NOT NULL,
-            outcome TEXT
+            outcome TEXT, auto_assets INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS project_memory (
             project_id INTEGER PRIMARY KEY REFERENCES projects(id),
             workflow_id INTEGER NOT NULL REFERENCES workflows(id), memory TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS media_settings (
+            singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+            cloud_account TEXT NOT NULL DEFAULT '', sd_binary TEXT NOT NULL DEFAULT '',
+            sd_model TEXT NOT NULL DEFAULT '', local_fallback INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT OR IGNORE INTO media_settings(singleton) VALUES (1);
+        CREATE TABLE IF NOT EXISTS media_tasks (
+            job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+            shot INTEGER NOT NULL, kind TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '', reference_ids TEXT NOT NULL DEFAULT '[]',
+            source_id INTEGER REFERENCES media_tasks(job_id), filename TEXT, mime TEXT
+        );
+        CREATE INDEX IF NOT EXISTS media_shot ON media_tasks(shot,kind);
+        CREATE TABLE IF NOT EXISTS post_tasks (
+            job_id INTEGER PRIMARY KEY REFERENCES jobs(id), options TEXT NOT NULL,
+            details TEXT, subtitle TEXT
+        );
+        CREATE TABLE IF NOT EXISTS job_dependencies (
+            job_id INTEGER NOT NULL REFERENCES jobs(id), requires INTEGER NOT NULL REFERENCES jobs(id),
+            PRIMARY KEY(job_id,requires)
+        );
+        CREATE TABLE IF NOT EXISTS project_voices (
+            project_id INTEGER NOT NULL REFERENCES projects(id), speaker TEXT NOT NULL,
+            language TEXT NOT NULL, variant TEXT NOT NULL, rate INTEGER NOT NULL, pitch INTEGER NOT NULL,
+            PRIMARY KEY(project_id,speaker,language)
+        );
+        CREATE TABLE IF NOT EXISTS autonomous_runs (
+            workflow_id INTEGER PRIMARY KEY REFERENCES productions(workflow_id),
+            spec TEXT NOT NULL, request_key TEXT UNIQUE, control TEXT NOT NULL DEFAULT 'active',
+            export_id INTEGER REFERENCES jobs(id), problem TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS autonomous_shots (
+            workflow_id INTEGER NOT NULL REFERENCES autonomous_runs(workflow_id),
+            shot INTEGER NOT NULL, image_id INTEGER NOT NULL REFERENCES jobs(id),
+            speech_id INTEGER NOT NULL REFERENCES jobs(id), segment_id INTEGER REFERENCES jobs(id),
+            PRIMARY KEY(workflow_id,shot)
+        );
+        CREATE TABLE IF NOT EXISTS production_chapters (
+            root_id INTEGER NOT NULL REFERENCES autonomous_runs(workflow_id),
+            ordinal INTEGER NOT NULL, workflow_id INTEGER NOT NULL UNIQUE REFERENCES autonomous_runs(workflow_id),
+            PRIMARY KEY(root_id,ordinal)
+        );
+        CREATE TABLE IF NOT EXISTS remote_media (
+            job_id INTEGER PRIMARY KEY REFERENCES jobs(id), remote_id TEXT, started_at REAL NOT NULL
         );
     """)
     db.execute("BEGIN IMMEDIATE")
@@ -60,10 +107,12 @@ def initialize_storage(db):
     job_columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
     for name, definition in (
         ("agent", "TEXT"), ("agent_input", "TEXT"), ("revision", "INTEGER NOT NULL DEFAULT 0"),
-        ("format_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("format_attempts", "INTEGER NOT NULL DEFAULT 0"), ("is_media", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if name not in job_columns:
             db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
+    if "auto_assets" not in {row["name"] for row in db.execute("PRAGMA table_info(productions)")}:
+        db.execute("ALTER TABLE productions ADD COLUMN auto_assets INTEGER NOT NULL DEFAULT 0")
     if "checked_at" not in {row["name"] for row in db.execute("PRAGMA table_info(providers)")}:
         db.execute("ALTER TABLE providers ADD COLUMN checked_at REAL")
     if "setup_target" not in {row["name"] for row in db.execute("PRAGMA table_info(integration_parameters)")}:

@@ -18,6 +18,14 @@
     .production details { margin: .6rem 0; }
     .production pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .production summary { cursor: pointer; }
+    .media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
+    .media-shot { border: 1px solid #bbb; border-radius: .35rem; padding: .75rem; }
+    .media-shot h5 { margin: 0 0 .5rem; font-size: 1rem; }
+    .media-shot button, .media-shot select { margin: .25rem .25rem .25rem 0; }
+    .media-shot img, .media-shot video { width: 100%; display: block; margin: .5rem 0; }
+    .media-shot audio { width: 100%; margin: .5rem 0; }
+    .media-shot a { display: inline-block; margin-right: .5rem; }
+    .reference-picker > div { display: inline-flex; gap: .35rem; align-items: center; margin-right: .65rem; }
   </style>
 </head>
 <body>
@@ -29,28 +37,58 @@
       <form id="production-form">
         <label for="production-project">Project</label>
         <select id="production-project"><option value="">Create a new project</option></select>
-        <label for="production-name">Project or workflow name</label>
-        <input id="production-name" maxlength="120" required>
+        <label for="production-name">Project or workflow name (optional)</label>
+        <input id="production-name" maxlength="120">
         <label for="production-topic">Topic or creative brief</label>
         <textarea id="production-topic" rows="3" maxlength="400" required></textarea>
         <label for="production-mode">Production mode</label>
         <select id="production-mode">
           <option value="short">Short video</option>
           <option value="series">Animated series episode</option>
-          <option value="movie">Movie treatment</option>
+          <option value="movie">Movie sequence</option>
         </select>
-        <label for="production-routing">Agent execution</label>
-        <select id="production-routing">
-          <option value="local_only">Ollama only</option>
-          <option value="local_first">Ollama, then Gemini</option>
-          <option value="cloud_first">Gemini, then Ollama</option>
-          <option value="manual_chatgpt">Manual handoff to ChatGPT Go</option>
-          <option value="manual_claude">Manual handoff to Claude Free</option>
+        <label for="production-duration">Duration in seconds</label>
+        <input id="production-duration" type="number" min="15" max="10800" value="30" required>
+        <label for="production-language">Narration language</label>
+        <select id="production-language"><option value="en">English</option><option value="hi">Hindi</option></select>
+        <label for="production-layout">Aspect ratio</label>
+        <select id="production-layout">
+          <option value="horizontal">Horizontal · 16:9</option>
+          <option value="vertical">Vertical · 9:16</option>
+          <option value="square">Square · 1:1</option>
         </select>
-        <label><input id="production-research" type="checkbox"> Search public catalogs with this topic</label>
-        <button type="submit">Start agent team</button>
+        <label for="production-style">Visual style</label>
+        <input id="production-style" value="Cinematic" maxlength="80" required>
+        <label for="production-visuals">Visual output</label>
+        <select id="production-visuals">
+          <option value="cinematic">Cinematic AI video clips</option>
+          <option value="ai_stills">AI still images with camera motion</option>
+          <option value="story_cards">Illustrated story-card animatic</option>
+        </select>
+        <label><input id="production-research" type="checkbox" checked> Search public catalogs with this topic</label>
+        <details>
+          <summary>Workflow options</summary>
+          <label><input id="production-full" type="checkbox" checked> Run through MP4 export</label>
+          <label for="production-routing">Agent execution</label>
+          <select id="production-routing">
+            <option value="">Use Admin routing</option>
+            <option value="local_only">Ollama only</option>
+            <option value="local_first">Ollama, then Gemini</option>
+            <option value="cloud_first">Gemini, then Ollama</option>
+            <option value="manual_chatgpt">Manual handoff to ChatGPT Go</option>
+            <option value="manual_claude">Manual handoff to Claude Free</option>
+          </select>
+          <label><input id="production-assets" type="checkbox"> Queue images for storyboard-only workflows</label>
+          <label>Target chapter length in seconds <input id="production-chapters" type="number" min="60" max="300" value="180" required></label>
+          <label><input id="production-references" type="checkbox"> Send approved project references to the selected AI image provider</label>
+        </details>
+        <button type="submit">Create Production</button>
       </form>
       <p id="production-notice" role="status"></p>
+      <section aria-labelledby="pending-title">
+        <h3 id="pending-title">Pending actions</h3>
+        <div id="pending-actions" aria-live="polite"></div>
+      </section>
       <div id="productions"></div>
     </section>
     <section>
@@ -84,6 +122,8 @@
       <ul id="jobs"></ul>
     </section>
   </main>
+  <script src="/media.js"></script>
+  <script src="/post.js"></script>
   <script>
     const byId = id => document.getElementById(id);
     const date = seconds => new Date(seconds * 1000).toLocaleString();
@@ -110,6 +150,7 @@
         const retry = row.retry_at > Date.now() / 1000 ? ' · Retry after ' + date(row.retry_at) : '';
         return row.name + ' · ' + row.model + ' · ' + row.state + retry +
           '\nGeneration attempts: ' + row.attempts + ' · Quota responses: ' + row.quota_hits +
+          (['gemini', 'cloudflare', 'cogvideo'].includes(row.name) ? ' · Completed jobs: ' + row.generated : '') +
           (row.message ? '\n' + row.message : '');
       }));
     }
@@ -137,7 +178,61 @@
 
     const productionDrafts = new Map();
     let displayedProductions = '';
-    const modeNames = {short: 'Short video', series: 'Animated series episode', movie: 'Movie treatment'};
+    const modeNames = {short: 'Short video', series: 'Animated series episode', movie: 'Movie sequence'};
+    let pendingProduction = null;
+
+    function renderAutomation(run, open) {
+      const auto = run.automation;
+      const cards = element('section');
+      const action = (label, value) => mediaButton(label, async () => {
+        if (value === 'cancel' && !window.confirm('Cancel remaining tasks? Completed files are kept.')) return;
+        await api('productions/' + run.id + '/control', postJson({action: value}));
+      });
+      const label = task => task.agent ? (run.stages.find(stage => stage.id === task.id)?.label || task.agent)
+        : ({image: 'Generate image', speech: 'Render narration', segment: 'Edit scene',
+            export: 'Verify and export MP4', video: 'Prepare clip'}[task.kind] || task.kind) +
+          (task.shot ? ' · Shot ' + task.shot : '');
+      cards.append(element('p', 'Production · ' + auto.state.replaceAll('_', ' ') + ' · ' +
+        (auto.chapters.length ? auto.spec.total_duration : auto.spec.duration) + 's · ' +
+        auto.spec.layout + ' · ' + auto.spec.style));
+      if (auto.chapters.length) cards.append(element('p',
+        auto.chapters.length + ' of ' + auto.spec.chapter_count + ' chapters scheduled'));
+      if (auto.spec.chapter && !auto.chapters.length) cards.append(element('p',
+        'Chapter ' + auto.spec.chapter + ' of ' + auto.spec.chapter_count));
+      const progress = element('progress');
+      progress.value = auto.state === 'completed' ? auto.expected : Math.min(auto.completed, auto.expected);
+      progress.max = auto.expected;
+      progress.setAttribute('aria-label', 'Overall production progress');
+      cards.append(progress, element('p', progress.value + ' of ' + auto.expected + ' tasks'));
+      if (auto.activity) cards.append(element('p', 'Current activity — ' + label(auto.activity)));
+      for (const needed of auto.required) cards.append(element('p', needed));
+      if (!['completed', 'cancelled', 'chapter_ready'].includes(auto.state) && !auto.spec.root_id) {
+        cards.append(auto.control === 'paused' ? action('Resume', 'resume') : action('Pause', 'pause'),
+          action('Cancel', 'cancel'));
+        if (['failed', 'waiting'].includes(auto.state)) cards.append(action('Retry', 'retry'));
+      }
+      if (run.outcome === 'needs_review' && auto.state !== 'cancelled') cards.append(action('Approve storyboard', 'approve'));
+      if (auto.state === 'completed') {
+        const link = element('a', 'Open final MP4');
+        link.href = '/api/assets/' + auto.export_id + '/file';
+        cards.append(link);
+      }
+      if (auto.pending.length && auto.state !== 'cancelled') {
+        const detail = element('details');
+        detail.id = 'production-tasks-' + run.id;
+        detail.open = open.has(detail.id);
+        const list = element('ul');
+        for (const task of auto.pending) {
+          const chapter = auto.chapters.find(item => item.workflow_id === task.workflow_id);
+          list.append(element('li', (chapter ? 'Chapter ' + chapter.ordinal + ' · ' : '') + label(task) + ' · ' + task.state.replaceAll('_', ' ') +
+            (task.message ? ' · ' + task.message : '') +
+            (task.ready_at > Date.now() / 1000 ? ' · Retry ' + new Date(task.ready_at * 1000).toLocaleString() : '')));
+        }
+        detail.append(element('summary', 'Pending tasks'), list);
+        cards.append(detail);
+      }
+      return cards;
+    }
 
     async function updateProjectChoices() {
       const select = byId('production-project');
@@ -195,8 +290,54 @@
       return form;
     }
 
+    function putAsset(file) {
+      return {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file};
+    }
+
+    let displayedActions;
+    function productionLink(label, id) {
+      const link = element('a', label);
+      link.href = '#' + id;
+      return link;
+    }
+    function renderPending(actions) {
+      const snapshot = JSON.stringify(actions);
+      if (snapshot === displayedActions) return;
+      displayedActions = snapshot;
+      const items = element('ul');
+      for (const task of actions.jobs) {
+        const row = element('li');
+        const target = task.agent ? 'production-stage-' + task.id : 'production-' + task.workflow_id;
+        row.append(productionLink(task.name + (task.shot ? ' · Shot ' + task.shot : ''), target),
+          element('p', task.message || (task.agent ? 'Complete the agent handoff.' : 'Import an asset.')));
+        if (task.message.includes(' in Admin')) {
+          const admin = element('a', 'Open Admin settings');
+          admin.href = '/admin';
+          row.append(admin);
+        }
+        if (task.kind && ['image', 'video', 'reference'].includes(task.kind)) {
+          if (task.flow) row.append(mediaLink('Open Google Flow', 'https://labs.google/fx/tools/flow'));
+          if (task.source_id) row.append(mediaLink('Open start frame', assetUrl(task.source_id)));
+          for (const id of JSON.parse(task.reference_ids || '[]')) {
+            row.append(mediaLink('Open reference ' + id, assetUrl(id)));
+          }
+          row.append(mediaButton('Copy prompt', () => navigator.clipboard.writeText(task.prompt)),
+            importControl(task));
+        }
+        items.append(row);
+      }
+      for (const review of actions.reviews) {
+        const row = element('li');
+        row.append(productionLink(review.name, 'production-' + review.workflow_id),
+          element('p', review.problem || 'Review the storyboard decision.'));
+        items.append(row);
+      }
+      byId('pending-actions').replaceChildren(items.children.length ? items : element('p', 'No actions required.'));
+    }
+
     async function refreshProductions() {
-      const productions = await api('productions');
+      const [productions, actions] = await Promise.all([api('productions'), api('pending-actions')]);
+      renderPending(actions);
       const snapshot = JSON.stringify(productions);
       if (snapshot === displayedProductions) return;
       displayedProductions = snapshot;
@@ -204,6 +345,7 @@
       const open = new Set([...container.querySelectorAll('details[open]')].map(item => item.id));
       container.replaceChildren(...productions.map(run => {
         const block = element('article');
+        block.id = 'production-' + run.id;
         block.className = 'production';
         const completed = run.stages.filter(stage => stage.state === 'completed').length;
         const current = run.stages.find(stage => stage.state !== 'completed');
@@ -217,6 +359,7 @@
         progress.max = run.stages.length;
         progress.setAttribute('aria-label', 'Agent progress');
         block.append(progress);
+        if (run.automation) block.append(renderAutomation(run, open));
         if (run.memory) {
           const memory = element('details');
           memory.id = 'production-memory-' + run.id;
@@ -246,6 +389,11 @@
           if (stage.state === 'awaiting_input') details.append(handoff(stage));
           block.append(details);
         }
+        const boards = run.stages.filter(stage => stage.agent === 'storyboard' && stage.state === 'completed');
+        if (run.outcome === 'approved' && boards.length) {
+          block.append(renderMedia(run, boards.at(-1).result.shots, open));
+          block.append(renderPost(run, boards.at(-1).result.shots, open));
+        }
         return block;
       }));
     }
@@ -255,13 +403,26 @@
       const button = event.submitter;
       button.disabled = true;
       try {
-        const run = await api('productions', postJson({
+        const payload = {
           project_id: Number(byId('production-project').value) || null,
           name: byId('production-name').value, topic: byId('production-topic').value,
-          mode: byId('production-mode').value, routing: byId('production-routing').value,
+          mode: byId('production-mode').value, routing: byId('production-routing').value || null,
           web_research: byId('production-research').checked,
-        }));
-        byId('production-notice').textContent = 'Agent workflow queued.';
+          auto_assets: byId('production-assets').checked,
+          duration: byId('production-full').checked ? Number(byId('production-duration').value) : null,
+          language: byId('production-language').value, layout: byId('production-layout').value,
+          visual_style: byId('production-style').value,
+          visual_mode: byId('production-visuals').value,
+          chapter_length: Number(byId('production-chapters').value),
+          reuse_references: byId('production-references').checked,
+        };
+        const signature = JSON.stringify(payload);
+        if (!pendingProduction || pendingProduction.signature !== signature) {
+          pendingProduction = {signature, key: crypto.randomUUID()};
+        }
+        const run = await api('productions', postJson({...payload, request_key: pendingProduction.key}));
+        pendingProduction = null;
+        byId('production-notice').textContent = 'Production queued.';
         byId('production-name').value = '';
         byId('production-topic').value = '';
         await Promise.all([refreshProductions(), updateProjectChoices()]);

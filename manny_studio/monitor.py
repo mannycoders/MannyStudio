@@ -15,6 +15,13 @@ INTEGRATIONS = {
     "claude_free": ("Claude Free", "Cloud AI"),
     "ffmpeg": ("FFmpeg", "Media processing"),
     "playwright": ("Playwright", "Browser automation"),
+    "cloudflare": ("Cloudflare Workers AI", "Cloud image generation"),
+    "sd_cli": ("Stable Diffusion CLI", "Local image fallback"),
+    "google_flow": ("Google Flow", "Manual image and video handoff"),
+    "espeak": ("eSpeak NG", "Offline English and Hindi speech"),
+    "story_card": ("Story cards", "Illustrated visual fallback"),
+    "cogvideo": ("CogVideoX-Flash", "Free BigModel video"),
+    "piper": ("Piper", "Local neural narration"),
 }
 
 

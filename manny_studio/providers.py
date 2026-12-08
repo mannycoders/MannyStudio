@@ -44,36 +44,49 @@ def quota_delay(error: HTTPError, details: dict) -> float:
     return max(1, *valid) if valid else 300
 
 
-def request_json(url: str, payload=None, headers=None, timeout=5) -> dict:
-    request = Request(url, headers=headers or {})
+def request_json(url: str, payload=None, headers=None, timeout=5, *, body=None, max_bytes=None) -> dict:
+    request = Request(url, data=body, headers=headers or {})
     if payload is not None:
         request.data = json.dumps(payload).encode()
         request.add_header("Content-Type", "application/json")
     try:
         with HTTP.open(request, timeout=timeout) as response:
-            data = json.load(response)
+            if max_bytes is None:
+                data = json.load(response)
+            else:
+                raw = response.read(max_bytes + 1)
+                if len(raw) > max_bytes:
+                    raise ValueError("Provider response too large")
+                data = json.loads(raw)
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object")
             return data
     except HTTPError as error:
         with error:
-            if error.code in (400, 429):
+            if error.code in (400, 403, 429):
                 try:
                     details = json.load(error)
                 except (ValueError, OSError):
                     details = {}
                 if not isinstance(details, dict):
                     details = {}
+            if error.code in (400, 403, 429) and any(
+                isinstance(item, dict) and str(item.get("code")) == "3036"
+                for item in details.get("errors") or []
+            ):
+                now = time.time()
+                raise ProviderError("quota", "Workers AI daily allocation reached.",
+                                    86400 - now % 86400 + 2) from None
             if error.code == 429:
                 raise ProviderError("quota", "Provider rate limit reached.", quota_delay(error, details)) from None
             if error.code == 400 and any(
                 item.get("reason", "").startswith("API_KEY_")
                 for item in details.get("error", {}).get("details", [])
             ):
-                raise ProviderError("unavailable", "Gemini rejected the API key. Check project access.", 300) from None
-        if error.code in (401, 403):
-            raise ProviderError("unavailable", "Provider denied access. Check credentials and project access.", 300) from None
-        if error.code in (402, 404):
+                raise ProviderError("access", "Gemini rejected the API key. Check project access.", 300) from None
+        if error.code in (401, 402, 403):
+            raise ProviderError("access", "Provider denied free access. Check credentials and project eligibility.", 300) from None
+        if error.code == 404:
             raise ProviderError("unavailable", "Provider model or free project is unavailable.", 300) from None
         if error.code in (400, 422):
             raise ProviderError("rejected", "Provider rejected the generation request.") from None

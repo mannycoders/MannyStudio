@@ -10,6 +10,8 @@ from uuid import uuid4
 from cryptography.fernet import InvalidToken
 
 from .agents import AGENTS, MANUAL_ROUTES, compact, parse_output
+from .autonomy import Automation
+from .media import Media
 from .production import Productions, outputs_before
 from .providers import Gemini, Ollama, ProviderError
 from .monitor import INTEGRATIONS, Monitor, exception_reason
@@ -24,10 +26,13 @@ class Engine:
         self.database = database
         self.monitor = Monitor(self)
         self.productions = Productions(self)
+        self.autonomy = Automation(self)
         self.vault = CredentialVault(database.parent / "credentials.key")
         self.providers = {provider.name: provider for provider in (
             Ollama(self.settings), Gemini(self.gemini_key, self.settings),
         )}
+        self.media = Media(self)
+        self.providers.update(self.media.providers)
 
     @contextmanager
     def db(self):
@@ -94,16 +99,18 @@ class Engine:
             left = max(0, limit - used) if limit is not None and used is not None else None
             result.append({
                 **config, "name": name, "label": label, "kind": kind,
-                "state": status["state"] if status else "planned",
+                "state": status["state"] if status else ("manual" if name == "google_flow" else "planned"),
                 "model": status["model"] if status else None,
-                "message": status["message"] if status else "",
+                "message": status["message"] if status else (
+                    "Use Flow in your browser and import the downloaded result." if name == "google_flow" else ""
+                ),
                 "retry_at": status["retry_at"] if status else None,
                 "checked_at": status["checked_at"] if status else None,
                 "attempts_today": used, "local_remaining": left,
                 "attempts_total": status["attempts"] if status else None,
                 "quota_hits": status["quota_hits"] if status else None,
-                "provider_remaining": "not reported" if name == "gemini" else (
-                    "unmetered locally" if name == "ollama" else "pending setup"
+                "provider_remaining": "not reported" if name in {"gemini", "cloudflare", "cogvideo"} else (
+                    "unmetered locally" if name in {"ollama", "sd_cli", "ffmpeg", "espeak", "story_card", "piper"} else "pending setup"
                 ),
             })
         return result
@@ -118,9 +125,12 @@ class Engine:
             """, dict(plan, name=name))
 
     def gemini_key(self) -> str:
+        return self.provider_key("gemini")
+
+    def provider_key(self, name: str) -> str:
         with self.db() as db:
             row = db.execute("SELECT encrypted_key FROM provider_credentials "
-                             "WHERE provider='gemini' AND enabled=1").fetchone()
+                             "WHERE provider=? AND enabled=1", (name,)).fetchone()
         if row is not None and row["encrypted_key"]:
             try:
                 return self.vault.decrypt(row["encrypted_key"])
@@ -192,25 +202,30 @@ class Engine:
         with self.db() as db:
             return [dict(row) for row in db.execute("""
                 SELECT id, prompt, routing, state, ready_at, provider, result, message, workflow_id
-                FROM jobs WHERE agent IS NULL ORDER BY id DESC LIMIT 20
+                FROM jobs WHERE agent IS NULL AND is_media=0 ORDER BY id DESC LIMIT 20
             """)]
 
     def status(self) -> list[dict]:
         with self.db() as db:
-            rows = [dict(row) for row in db.execute("SELECT * FROM providers ORDER BY name DESC")]
+            rows = [dict(row) for row in db.execute("""
+                SELECT p.*,COALESCE(g.completed,0) AS generated FROM providers p
+                LEFT JOIN (SELECT provider,COUNT(*) AS completed FROM jobs
+                           WHERE state='completed' GROUP BY provider) g ON g.provider=p.name
+                ORDER BY p.name DESC
+            """)]
         for row in rows:
             provider = self.providers[row["name"]]
             row.update(model=provider.model, configured=provider.configured)
             if not provider.configured:
                 row.update(state="unconfigured", retry_at=0,
-                           message="Configure an unbilled AI Studio project in Admin.")
+                           message="Configure this provider in Admin.")
             elif row["retry_at"] and row["retry_at"] <= time.time():
                 row.update(state="retry due")
         return rows
 
     def record(self, name: str, error: ProviderError | None, job_id=None):
         state = error.state if error and error.state != "rejected" else "available"
-        retry_at = time.time() + error.retry_after if state in {"quota", "unavailable"} else 0
+        retry_at = time.time() + error.retry_after if state in {"quota", "unavailable", "access"} else 0
         with self.db() as db:
             db.execute("""
                 UPDATE providers SET state=?, message=?, checked_at=?,
@@ -223,8 +238,10 @@ class Engine:
             self.monitor.event(f"provider.{name}", "warning" if state == "quota" else "error",
                                str(error), job_id)
 
-    def probe(self):
+    def probe(self, only=None):
         for row in self.status():
+            if only and row["name"] != only:
+                continue
             if not row["configured"] or (row["state"] == "quota" and row["retry_at"] > time.time()):
                 continue
             try:
@@ -243,6 +260,8 @@ class Engine:
     def claim(self):
         now = time.time()
         with self.db() as db:
+            self.media.post.block_failed(db)
+            self.autonomy.advance(db)
             return db.execute("""
                 UPDATE jobs SET state='running', lease_id=?, lease_until=?, message=''
                 WHERE id=(
@@ -250,9 +269,15 @@ class Engine:
                     WHERE ((state IN ('queued', 'paused') AND ready_at<=?)
                         OR (state='running' AND lease_until<=?))
                     AND NOT EXISTS (SELECT 1 FROM jobs WHERE state='running' AND lease_until>?)
-                    AND NOT EXISTS (
+                    AND NOT EXISTS (SELECT 1 FROM autonomous_runs a
+                                    WHERE a.workflow_id=candidate.workflow_id AND a.control!='active')
+                    AND (candidate.is_media=1 OR NOT EXISTS (
                         SELECT 1 FROM jobs AS previous WHERE previous.workflow_id=candidate.workflow_id
-                        AND previous.id<candidate.id AND previous.state!='completed'
+                        AND previous.is_media=0 AND previous.id<candidate.id AND previous.state!='completed'
+                    ))
+                    AND NOT EXISTS (
+                        SELECT 1 FROM job_dependencies d JOIN jobs dependency ON dependency.id=d.requires
+                        WHERE d.job_id=candidate.id AND dependency.state!='completed'
                     )
                     ORDER BY id LIMIT 1
                 )
@@ -268,13 +293,12 @@ class Engine:
                   int(format_retry), job["id"], job["lease_id"]))
             if updated.rowcount and job["agent"] and state == "completed":
                 self.productions.completed(db, job, result)
-            if updated.rowcount and state == "failed" and job["workflow_id"] is not None:
-                db.execute("UPDATE jobs SET state='blocked', message='An earlier step failed.' "
-                           "WHERE workflow_id=? AND id>? AND state='queued'",
+            if updated.rowcount and state == "failed" and job["agent"]:
+                db.execute("UPDATE jobs SET state='blocked', message='An earlier agent failed.' "
+                           "WHERE workflow_id=? AND id>? AND state='queued' AND agent IS NOT NULL",
                            (job["workflow_id"], job["id"]))
-                if job["agent"]:
-                    db.execute("UPDATE productions SET outcome='failed' WHERE workflow_id=?",
-                               (job["workflow_id"],))
+                db.execute("UPDATE productions SET outcome='failed' WHERE workflow_id=?",
+                           (job["workflow_id"],))
 
     def agent_result(self, job, text: str, data: dict) -> dict:
         result = parse_output(job["agent"], text)
@@ -303,6 +327,9 @@ class Engine:
         self.finish(job, "completed", name=MANUAL_ROUTES[job["routing"]], result=result)
 
     def execute(self, job):
+        if job["is_media"]:
+            self.media.execute(job)
+            return
         data = self.productions.prepare(job) if job["agent"] else None
         if data and job["routing"] in MANUAL_ROUTES:
             self.finish(job, "awaiting_input", message="Copy the prompt to the provider and paste its JSON response.")
@@ -328,12 +355,7 @@ class Engine:
             provider = self.providers[name]
             try:
                 provider.check()
-                with self.db() as db:
-                    db.execute("UPDATE providers SET attempts=attempts+1 WHERE name=?", (name,))
-                    db.execute("""
-                        INSERT INTO provider_daily_usage VALUES (?,date('now'),1)
-                        ON CONFLICT(provider,day) DO UPDATE SET attempts=attempts+1
-                    """, (name,))
+                self.count_attempt(name)
                 if data:
                     schema = data.get("schema") or AGENTS[job["agent"]].output.model_json_schema()
                     response = provider.generate(prompt, schema=schema)
@@ -361,6 +383,14 @@ class Engine:
             return
         self.finish(job, "paused", ready_at=min(retry_times),
                     message="Waiting for an eligible provider.")
+
+    def count_attempt(self, name):
+        with self.db() as db:
+            db.execute("UPDATE providers SET attempts=attempts+1 WHERE name=?", (name,))
+            db.execute("""
+                INSERT INTO provider_daily_usage VALUES (?,date('now'),1)
+                ON CONFLICT(provider,day) DO UPDATE SET attempts=attempts+1
+            """, (name,))
 
     def run(self, stop: Event):
         while not stop.is_set():

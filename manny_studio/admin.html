@@ -32,7 +32,16 @@
           <option value="local_first">Ollama, then Gemini</option>
           <option value="cloud_first">Gemini, then Ollama</option>
         </select></label>
+        <label>Speech engine <select id="speech_engine">
+          <option value="prefer_piper">Prefer local Piper neural voices</option>
+          <option value="espeak">eSpeak NG</option>
+        </select></label>
         <label>Ollama context tokens <input id="ollama_context" type="number" min="512" max="4096" required></label>
+        <label>Autonomous visuals <select id="production_visuals">
+          <option value="prefer_ai">Prefer configured free AI images, then illustrated story cards</option>
+          <option value="illustration">Always use local illustrated story cards</option>
+          <option value="manual">Require manual visual imports</option>
+        </select></label>
         <label>Ollama output tokens <input id="ollama_output" type="number" min="32" max="1024" required></label>
         <label>Gemini output tokens <input id="gemini_output" type="number" min="32" max="4096" required></label>
         <button>Save parameters</button>
@@ -40,18 +49,55 @@
     </section>
     <section>
       <h2>Providers and credentials</h2>
+      <p>Piper runs on CPU with workspace voice models. eSpeak NG remains available. FFmpeg handles previews and exports.</p>
       <p>Placeholders are planning records. Saving one does not connect, install, or activate an integration. Keep API keys out of these fields.</p>
       <button type="button" id="check">Check connections</button>
       <div id="integrations"></div>
       <form id="gemini">
         <fieldset>
           <legend>Gemini free API</legend>
+          <p>Create a key in a dedicated Free project and check its tier before enabling it.
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a Gemini key</a> ·
+            <a href="https://aistudio.google.com/usage?timeRange=last-28-days&tab=rate-limit" target="_blank" rel="noopener">Project limits</a></p>
           <p id="key-status"></p>
           <label>New API key <input id="key" type="password" maxlength="512" autocomplete="new-password"></label>
           <label><input id="enabled" type="checkbox"> Enable Gemini</label>
           <label><input id="free-project" type="checkbox"> This project is on the Free tier with Cloud Billing disabled.</label>
           <button>Save Gemini settings</button>
+          <button type="button" id="check-gemini">Check Gemini connection</button>
           <button type="button" id="clear-key">Remove key and disable Gemini</button>
+        </fieldset>
+      </form>
+      <form id="media-settings">
+        <fieldset>
+          <legend>Media generation</legend>
+          <p>Workers Free includes 10,000 Neurons per day. The allocation resets at 00:00 UTC.</p>
+          <p>Copy the Workers Free account ID and create an account-scoped token with Workers AI Read, Workers AI Edit, and Billing Read.
+            <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflare dashboard</a> ·
+            <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener">Create a token</a></p>
+          <p id="media-token-status"></p>
+          <label>Cloudflare account ID <input id="cloud-account" pattern="[0-9a-fA-F]{32}" maxlength="32"></label>
+          <label>New API token <input id="cloud-token" type="password" maxlength="400" autocomplete="new-password"></label>
+          <label><input id="cloud-free" type="checkbox"> This is a dedicated Workers Free account. The scoped token has Workers AI access and Billing Read.</label>
+          <label>Workspace sd-cli path <input id="sd-binary" maxlength="300"></label>
+          <label>Workspace SD 1.5 checkpoint path <input id="sd-model" maxlength="300"></label>
+          <label><input id="sd-fallback" type="checkbox"> Allow local image fallback when cloud is unavailable or cooling down</label>
+          <button>Save media settings</button>
+          <button type="button" id="check-cloudflare">Check Workers Free access</button>
+          <button type="button" id="clear-media-token">Remove Cloudflare token</button>
+        </fieldset>
+      </form>
+      <form id="video-settings">
+        <fieldset>
+          <legend>Free CogVideoX-Flash video</legend>
+          <p>Sign in directly and create a key if the domestic BigModel service supports your account. Keep the account unfunded.
+            <a href="https://bigmodel.cn/usercenter/proj-mgmt/apikeys" target="_blank" rel="noopener">BigModel API keys</a></p>
+          <p id="video-token-status"></p>
+          <label>BigModel API key <input id="video-key" type="password" maxlength="500" autocomplete="new-password"></label>
+          <label><input id="video-free" type="checkbox"> I use an unfunded BigModel account for personal noncommercial research and learning.</label>
+          <button>Save video key</button>
+          <button type="button" id="check-cogvideo">Check advertised free price</button>
+          <button type="button" id="clear-video-key">Remove video key</button>
         </fieldset>
       </form>
     </section>
@@ -196,6 +242,32 @@
       showGemini(data.gemini);
     }
 
+    function showMediaSettings(settings) {
+      el('cloud-account').value = settings.cloud_account;
+      el('sd-binary').value = settings.sd_binary;
+      el('sd-model').value = settings.sd_model;
+      el('sd-fallback').checked = Boolean(settings.local_fallback);
+      el('media-token-status').textContent = settings.has_cloud_token
+        ? 'Encrypted Cloudflare token stored.' : 'No Cloudflare token stored.';
+      el('video-token-status').textContent = settings.has_video_key ? 'Encrypted BigModel key stored.' : 'No BigModel key stored.';
+    }
+
+    async function saveMediaSettings(clear) {
+      const settings = await api('admin/media', 'PUT', {
+        cloud_account: clear ? '' : el('cloud-account').value.trim(),
+        token: clear ? '' : el('cloud-token').value,
+        free_confirmed: el('cloud-free').checked,
+        clear_token: clear,
+        sd_binary: el('sd-binary').value.trim(),
+        sd_model: el('sd-model').value.trim(),
+        local_fallback: el('sd-fallback').checked,
+      });
+      showMediaSettings(settings);
+      el('cloud-token').value = '';
+      await loadIntegrations();
+      return clear ? 'Cloudflare token removed.' : 'Media settings saved.';
+    }
+
     async function loadProjects() {
       const projects = await api('admin/projects');
       const selected = el('project-id').value;
@@ -236,7 +308,8 @@
     }
 
     action('parameters', 'submit', async () => {
-      const settings = {default_routing: el('default_routing').value};
+      const settings = {default_routing: el('default_routing').value, production_visuals: el('production_visuals').value,
+        speech_engine: el('speech_engine').value};
       for (const name of tokenSettings) settings[name] = el(name).valueAsNumber;
       await api('admin/settings', 'PUT', settings);
       return 'Parameters saved.';
@@ -257,6 +330,25 @@
       await loadIntegrations();
       return 'Gemini disabled and stored key removed.';
     });
+    action('media-settings', 'submit', () => saveMediaSettings(false));
+    action('clear-media-token', 'click', () => saveMediaSettings(true));
+    async function saveVideo(clear) {
+      const status = await api('admin/video', 'PUT', {
+        key: clear ? '' : el('video-key').value, clear, free_confirmed: el('video-free').checked,
+      });
+      el('video-key').value = '';
+      el('video-token-status').textContent = status.has_video_key ? 'Encrypted BigModel key stored.' : 'No BigModel key stored.';
+      return clear ? 'Video key removed.' : 'Video key saved.';
+    }
+    action('video-settings', 'submit', () => saveVideo(false));
+    action('clear-video-key', 'click', () => saveVideo(true));
+    for (const name of ['gemini', 'cloudflare', 'cogvideo']) {
+      action('check-' + name, 'click', async () => {
+        const result = await api('admin/providers/' + name + '/check', 'POST');
+        await loadIntegrations();
+        return result.message || 'Check completed · ' + result.state;
+      });
+    }
     action('check', 'click', async () => {
       await api('providers/check', 'POST');
       await Promise.all([loadIntegrations(), loadHealth()]);
@@ -290,7 +382,8 @@
       await Promise.all([loadHealth(), loadIntegrations()]);
       return 'System health refreshed.';
     });
-    Promise.all([loadSettings(), loadProjects(), loadIntegrations(), loadHealth()])
+    Promise.all([loadSettings(), loadProjects(), loadIntegrations(), loadHealth(),
+      api('admin/media').then(showMediaSettings)])
       .catch(error => { el('notice').textContent = error.message; });
     setInterval(() => loadHealth().catch(error => {
       el('system-stats').replaceChildren(node('li', 'Health check failed: ' + error.message));
