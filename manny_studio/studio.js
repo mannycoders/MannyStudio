@@ -50,7 +50,7 @@ function parseStudioHash() {
   if (raw.startsWith('project-')) {
     const [head, tab] = raw.slice('project-'.length).split('/');
     const id = Number(head);
-    const validTabs = ['workflow', 'story', 'assets', 'queue', 'exports', 'settings'];
+    const validTabs = ['workflow', 'source', 'direction', 'story', 'prompts', 'assets', 'queue', 'exports', 'settings'];
     if (id) {
       return {
         view: 'project',

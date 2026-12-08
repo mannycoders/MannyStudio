@@ -89,7 +89,8 @@ class Automation:
     def schedule_export(self, db, workflow, spec, segments):
         export = self.engine.media.post.queue(db, workflow, 0, "export", {
             "language": spec["language"], "layout": spec["layout"], "size": spec.get("final_size", 540),
-            "segments": segments, "music": "builtin", "effect": None, "quality_check": True,
+            "segments": segments, "music": spec.get("music","builtin"), "effect": spec.get("effect"),
+            "fps": spec.get("fps",FPS), "subtitles": spec.get("subtitles",True), "quality_check": True,
         }, segments)
         db.execute("UPDATE autonomous_runs SET export_id=? WHERE workflow_id=?", (export, workflow))
 
@@ -105,9 +106,35 @@ class Automation:
         plans = {row["shot"]: dict(row) for row in db.execute(
             "SELECT * FROM autonomous_shots WHERE workflow_id=?", (workflow,)
         )}
+        if spec.get("prompt_studio") and spec.get("generate_references") and not plans:
+            row = db.execute("""
+                SELECT result FROM jobs WHERE workflow_id=? AND agent='design' AND state='completed' ORDER BY id DESC
+            """, (workflow,)).fetchone()
+            design = json.loads(row[0]) if row else {}
+            for character in design.get("characters", []):
+                label = character["name"]
+                if not db.execute("""
+                    SELECT 1 FROM media_tasks m JOIN jobs j ON j.id=m.job_id JOIN workflows w ON w.id=j.workflow_id
+                    WHERE w.project_id=? AND m.kind='reference' AND m.label=? COLLATE NOCASE
+                    AND j.state NOT IN ('cancelled','failed')
+                """, (project, label)).fetchone():
+                    media.enqueue(db, workflow, 0, "reference", "cloudflare", label=label,
+                                  prompt_override=f"Character reference sheet. {label}: {character['appearance']}. Full costume and accessories, neutral lighting, plain background.")
+            for index, setting in enumerate(design.get("environments", [])[:2], 1):
+                media.enqueue(db, workflow, 0, "reference", "cloudflare", label=f"Environment {index}",
+                              prompt_override=f"Cinematic environment reference. {setting}. Clear lighting, visual landmarks and accurate period details.")
         for shot, panel in enumerate(storyboard, 1):
             frames = span + int(shot <= extra)
             if shot not in plans:
+                if spec.get("prompt_studio") and spec.get("generate_references"):
+                    character_names = " ".join(panel.get("characters", [])).casefold()
+                    references = [row["id"] for row in db.execute("""
+                        SELECT j.id,m.label FROM jobs j JOIN media_tasks m ON m.job_id=j.id
+                        JOIN workflows w ON w.id=j.workflow_id WHERE w.project_id=? AND m.kind='reference'
+                        AND j.state='completed' AND j.provider='manual import' ORDER BY j.id DESC
+                    """, (project,)) if row["label"].casefold() in character_names][:4]
+                    media.enqueue(db, workflow, shot, "image", "cloudflare", references,
+                                  label="Shot start frame")
                 kinds = ("video",) if mode == "cinematic" else (("image",) if mode == "ai_stills" else ("video", "image"))
                 placeholders = ",".join("?" for _ in kinds)
                 existing = db.execute("""
@@ -137,10 +164,10 @@ class Automation:
                     source = approved["id"] if approved else None
                 image = existing["id"] if existing else media.enqueue(
                     db, workflow, shot, "video" if mode == "cinematic" else "image",
-                    "cinematic" if mode == "cinematic" else "auto_production",
+                    "manual_flow" if spec.get("prompt_studio") else "cinematic" if mode == "cinematic" else "auto_production",
                     refs, source_id=source, label=mode,
                 )
-                narration = panel["audio"]
+                narration = "" if spec.get("visual_only") else panel["audio"]
                 speech = post.speech(db, workflow, project, shot, spec["language"], narration, target_frames=frames)
                 db.execute("INSERT INTO autonomous_shots VALUES (?,?,?,?,NULL)", (workflow, shot, image, speech))
                 plans[shot] = {"image_id": image, "speech_id": speech, "segment_id": None}
@@ -263,7 +290,7 @@ class Automation:
         members = tuple(row["workflow_id"] for row in group) or (workflow,)
         slots = ",".join("?" for _ in members)
         rows = db.execute(f"""
-            SELECT j.id,j.workflow_id,j.state,j.agent,j.message,j.ready_at,m.kind,m.shot,m.filename
+            SELECT j.id,j.workflow_id,j.state,j.agent,j.routing,j.prompt,j.message,j.ready_at,m.kind,m.shot,m.filename
             FROM jobs j LEFT JOIN media_tasks m ON m.job_id=j.id WHERE j.workflow_id IN ({slots}) ORDER BY j.id
         """, members).fetchall()
         planned = {run["export_id"]}
@@ -271,7 +298,8 @@ class Automation:
             SELECT image_id,speech_id,segment_id FROM autonomous_shots WHERE workflow_id IN ({slots})
         """, members):
             planned.update(row)
-        relevant = [row for row in rows if row["agent"] or row["id"] in planned]
+        source_routes = {"source_pages", "source_treatment"}
+        relevant = [row for row in rows if row["agent"] or row["id"] in planned or row["routing"] in source_routes]
         export = next((row for row in relevant if row["id"] == run["export_id"]), None)
         state = run["control"]
         required = []
@@ -294,6 +322,12 @@ class Automation:
                 state = "awaiting_input"
             elif any(row["state"] == "paused" for row in relevant):
                 state = "waiting"
+            elif spec.get("source_mode") and not rows:
+                state = "awaiting_input"
+                required.append("Upload and authorize processing of a PDF in Source.")
+            elif spec.get("source_mode") and rows and not any(row["agent"] or row["state"] == "queued" for row in rows):
+                state = "awaiting_input"
+                required.append("Review and approve the cinematic treatment in Creative Direction.")
             elif spec.get("root_id") and relevant and all(row["state"] == "completed" for row in relevant):
                 state = "chapter_ready"
             else:
@@ -310,12 +344,15 @@ class Automation:
         """, members):
             boards[row["workflow_id"]] = len(json.loads(row["result"])["shots"])
         chapter_count = spec.get("chapter_count", 1) if group else 1
-        template = round(sum(boards.values()) / len(boards)) if boards else 4
+        template = round(sum(boards.values()) / len(boards)) if boards else (
+            max(3, min(12, round(spec["duration"] / 6))) if spec.get("prompt_studio") else 4
+        )
         estimate = len(boards) < chapter_count
         shots = sum(boards.values()) + (chapter_count - len(boards)) * template
         expected = (sum(bool(row["agent"]) for row in rows) + (chapter_count - len(members)) * len(AGENTS)
                     + shots * 3 + int(not spec.get("root_id")))
         activity = next((row for row in relevant if row["state"] == "running"), None)
+        expected += sum(row["routing"] in source_routes for row in rows)
         return {"spec": spec, "chapters": [dict(row) for row in group], "state": state, "control": run["control"],
                 "completed": sum(row["state"] == "completed" for row in relevant), "expected": expected,
                 "estimated": estimate,

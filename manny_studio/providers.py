@@ -1,4 +1,7 @@
+import base64
 import json
+import sys
+from tempfile import TemporaryFile
 import math
 import os
 import re
@@ -112,9 +115,10 @@ class Ollama(Provider):
     model = "qwen2.5:1.5b"
     base = "http://127.0.0.1:11434/api"
 
-    def __init__(self, settings=None):
+    def __init__(self, settings=None, *, workdir=None):
         self.settings = settings or (lambda: {"ollama_context": 2048, "ollama_output": 512, "unload_idle_ollama": 1})
         self._checked_at = 0.0
+        self.workdir = workdir
 
     def check(self, *, force: bool = False) -> None:
         now = time.time()
@@ -126,11 +130,12 @@ class Ollama(Provider):
             raise ProviderError("unavailable", f"Pull {self.model} into Ollama first.")
         self._checked_at = now
 
-    def unload(self) -> None:
+    def unload(self) -> bool:
         try:
             request_json(f"{self.base}/generate", {"model": self.model, "keep_alive": 0, "stream": False}, timeout=2)
+            return True
         except ProviderError:
-            pass
+            return False
 
     def generate(self, prompt: str, *, schema=None) -> str:
         settings = self.settings()
@@ -143,7 +148,35 @@ class Ollama(Provider):
             payload["format"] = schema
             payload["options"]["temperature"] = 0.25
         try:
-            result = request_json(f"{self.base}/generate", payload, timeout=240 if schema else 120).get("response", "")
+            timeout = 240 if schema else 120
+            if self.workdir is None:
+                response = request_json(f"{self.base}/generate", payload, timeout=timeout)
+            else:
+                from .media_providers import command
+
+                worker = """
+import json, sys
+from manny_studio.providers import Ollama, ProviderError, request_json
+try:
+    result = {"data": request_json(Ollama.base + "/generate", json.load(sys.stdin), timeout=240)}
+except ProviderError as error:
+    result = {"error": [error.state, str(error), error.retry_after]}
+json.dump(result, sys.stdout)
+"""
+                with TemporaryFile(dir=self.workdir) as inp, TemporaryFile(dir=self.workdir) as out:
+                    inp.write(json.dumps(payload).encode())
+                    inp.seek(0)
+                    try:
+                        command([sys.executable, "-c", worker], stdin=inp, stdout=out,
+                                timeout=timeout, gpu_required=True)
+                        out.seek(0)
+                        reply = json.load(out)
+                    except (ValueError, OSError):
+                        raise ProviderError("unavailable", "Ollama returned no usable response.") from None
+                    if "error" in reply:
+                        raise ProviderError(*reply["error"])
+                    response = reply["data"]
+            result = response.get("response", "")
         except ProviderError:
             self._checked_at = 0.0
             raise
@@ -186,13 +219,21 @@ class Gemini(Provider):
         self._checked_key = key
         self._checked_at = now
 
-    def generate(self, prompt: str, *, schema=None) -> str:
+    def generate(self, prompt: str, *, schema=None, document=None, output_tokens=None) -> str:
         config = {"maxOutputTokens": self.settings()["gemini_output"]}
+        if schema and schema.get("title") in {"CinematicStoryboard", "CinematicPrompts"}:
+            config["maxOutputTokens"] = 8192
+        if output_tokens is not None:
+            config["maxOutputTokens"] = output_tokens
         if schema:
             config.update(responseMimeType="application/json", temperature=0.3)
+        parts = [{"text": prompt}]
+        if document:
+            parts.append({"inline_data": {"mime_type": "application/pdf",
+                                         "data": base64.b64encode(document).decode("ascii")}})
         try:
             result = request_json(f"{self.url}:generateContent", {
-                "contents": [{"parts": [{"text": prompt}]}],
+                "contents": [{"parts": parts}],
                 "generationConfig": config,
             }, headers=self._headers(), timeout=60)
         except ProviderError:

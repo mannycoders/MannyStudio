@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import time
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -65,10 +66,10 @@ class PostProduction:
                 existing_texts = [item.get("text", "") for item in options.get("lines", [])]
                 if (row["state"] in REUSABLE and options["language"] == language
                         and options.get("target_frames") == target_frames
-                        and existing_texts == [clean_default]):
+                        and existing_texts == ([clean_default] if clean_default else [])):
                     return row["id"]
-        translate = lines is None and language == "hi" and not re.search(r"[\u0900-\u097f]", default_text)
-        lines = lines or [{"speaker": "Narrator", "text": clean_default}]
+        translate = bool(clean_default) and lines is None and language == "hi" and not re.search(r"[\u0900-\u097f]", default_text)
+        lines = lines or ([{"speaker": "Narrator", "text": clean_default}] if clean_default else [])
         prepared = []
         for line in lines:
             speaker, text = " ".join(line["speaker"].split()), " ".join(line["text"].split())
@@ -173,7 +174,7 @@ class PostProduction:
         row = db.execute("SELECT details,options FROM post_tasks WHERE job_id=?", (job_id,)).fetchone()
         return json.loads(row["details"]), json.loads(row["options"])
 
-    def translate(self, options):
+    def translate(self, options, project):
         if not options["translate"]:
             return options["lines"]
         text = options["lines"][0]["text"]
@@ -192,12 +193,16 @@ class PostProduction:
             if not row or not row["configured"] or row["retry_at"] > time.time():
                 continue
             provider = self.engine.providers[name]
-            cache_key = self.engine._cache_key(name, provider.model, prompt, None)
+            cache_key = self.engine._cache_key(name, provider.model, prompt, None, project)
             cached = self.engine._cached_response(cache_key)
             if cached and re.search(r"[\u0900-\u097f]", cached):
                 result = cached
                 break
             try:
+                if name == "ollama":
+                    stop = self.engine._subprocess_thermal_check(gpu_required=True)
+                    if stop:
+                        raise stop
                 provider.check()
                 self.engine.count_attempt(name)
                 candidate = provider.generate(prompt)
@@ -208,6 +213,10 @@ class PostProduction:
                         provider.unload()
                     break
             except ProviderError as error:
+                if error.state in {"thermal", "ram", "sensor"}:
+                    if name == "ollama":
+                        provider.unload()
+                    raise
                 self.engine.record(name, error)
                 continue
         if not re.search(r"[\u0900-\u097f]", result):
@@ -229,15 +238,23 @@ class PostProduction:
                 if self.piper.voice_path(options["language"]):
                     provider = "piper"
             adapter = self.media.providers[provider]
-            adapter.check()
-            self.engine.count_attempt(provider)
+            silent = kind == "speech" and not options["lines"]
+            if not silent:
+                adapter.check()
+                self.engine.count_attempt(provider)
             self.media.root.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=self.media.root) as folder:
                 scratch = Path(folder)
                 output = scratch / ("speech.wav" if kind == "speech" else "video.mp4")
                 subtitle = None
-                if kind == "speech":
-                    details = adapter.render(self.translate(options), options["language"], output)
+                if silent:
+                    with wave.open(str(output),"wb") as audio:
+                        audio.setparams((1,2,22050,0,"NONE","not compressed"))
+                        audio.writeframes(bytes(2))
+                    details = {"samples": 1, "rate": 22050, "cues": []}
+                    provider = "ffmpeg"
+                elif kind == "speech":
+                    details = adapter.render(self.translate(options, project), options["language"], output)
                     if options.get("target_frames"):
                         details = fit_speech(self.media.providers["ffmpeg"].binary(), output, details, options["target_frames"])
                 elif kind == "segment":
@@ -269,7 +286,8 @@ class PostProduction:
                 self.media.save(job["id"], output, job["lease_id"], provider, details, subtitle)
         except ProviderError as error:
             state = "failed" if error.state == "rejected" else "paused"
-            self.engine.record(provider, error, job["id"])
+            if error.state not in {"thermal", "ram", "sensor"}:
+                self.engine.record(provider, error, job["id"])
             self.engine.finish(job, state, name=provider, message=str(error), ready_at=time.time() + error.retry_after)
         except (ValueError, LookupError, FileNotFoundError) as error:
             self.engine.finish(job, "failed", name=provider, message=str(error))

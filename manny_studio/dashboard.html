@@ -82,7 +82,7 @@
             <option value="movie">Movie sequence</option>
           </select>
           <label for="production-duration">Duration in seconds</label>
-          <input id="production-duration" type="number" min="15" max="10800" value="30" required>
+          <input id="production-duration" type="number" min="15" max="10800" value="60" required>
           <label for="production-language">Narration language</label>
           <select id="production-language"><option value="en">English</option><option value="hi">Hindi</option></select>
           <label for="production-layout">Aspect ratio</label>
@@ -119,7 +119,8 @@
             <label><input id="production-references" type="checkbox"> Use approved project references and existing shot start frames with supported providers</label>
           </details>
           <p id="create-error" role="alert" hidden></p>
-          <button class="primary" type="submit">Create production</button>
+          <div id="creative-wizard"></div>
+          <button class="primary" type="submit">Approve brief and start</button>
         </form>
       </dialog>
       <p id="production-notice" role="status"></p>
@@ -128,6 +129,8 @@
 
   <script src="/studio/studio.js"></script>
   <script src="/media.js"></script>
+  <script src="/studio/prompt-studio.js"></script>
+  <script src="/studio/source-cinema.js"></script>
   <script src="/post.js"></script>
   <script>
     const byId = id => document.getElementById(id);
@@ -143,6 +146,7 @@
     let activeProjectId = parseStudioHash().projectId;
     let activeWorkspaceTab = parseStudioHash().tab;
     let lastWorkspaceSig = '';
+    let lastOverviewSig = '';
 
     async function api(path, options) {
       const response = await fetch('/api/' + path, options);
@@ -186,7 +190,7 @@
 
     function busy(node) {
       if (!node) return false;
-      return (node.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,button'))
+      return (node.contains(document.activeElement) && document.activeElement.matches('input,select,textarea'))
         || [...node.querySelectorAll('input[type=file]')].some(input => input.files.length || input.disabled)
         || [...node.querySelectorAll('video,audio')].some(media => !media.paused || media.seeking || (media.currentTime > 0 && !media.ended));
     }
@@ -363,7 +367,7 @@
     for (const id of ['overview-search', 'overview-mode', 'overview-status', 'overview-sort']) {
       byId(id).addEventListener(id === 'overview-search' ? 'input' : 'change', () => {
         saveOverviewFilters();
-        renderOverview(latestProductions);
+        renderOverview(latestProductions, true);
       });
     }
     byId('overview-clear').addEventListener('click', () => {
@@ -372,7 +376,7 @@
       byId('overview-status').value = 'in_progress';
       byId('overview-sort').value = 'updated';
       saveOverviewFilters();
-      renderOverview(latestProductions);
+      renderOverview(latestProductions, true);
     });
 
     async function doControl(runId, actionName) {
@@ -382,7 +386,7 @@
       await refreshProductions();
     }
 
-    function renderOverview(runs) {
+    function renderOverview(runs, force = false) {
       const summary = [
         ['Total Projects', runs.length],
         ['In Progress', runs.filter(r => ['in_progress', 'needs_action'].includes(statusMeta(r).key)).length],
@@ -418,6 +422,9 @@
       });
 
       const grid = byId('project-grid');
+      const sig = JSON.stringify({q, mode, status, sort, filtered, pending: latestPending, thermal: latestHealth?.resources?.thermal_lock});
+      if (!force && (sig === lastOverviewSig || busy(grid))) return;
+      lastOverviewSig = sig;
       if (!filtered.length) {
         grid.replaceChildren(element('p', runs.length ? 'No projects match the current filters.' : 'Create a production to get started.'));
         return;
@@ -518,7 +525,7 @@
         }
         return card;
       });
-      if (!busy(grid)) grid.replaceChildren(...cards);
+      grid.replaceChildren(...cards);
     }
 
     // --- Individual Project Workspace ---
@@ -823,7 +830,7 @@
       return wrap;
     }
 
-    function renderWorkspace(run) {
+    function renderWorkspace(run, force = false) {
       const container = byId('project-workspace');
       if (!run) {
         byId('workspace-crumb').textContent = 'Not found';
@@ -832,7 +839,7 @@
       }
       byId('workspace-crumb').textContent = run.name;
       const sig = JSON.stringify({run, tab: activeWorkspaceTab, thermal: latestHealth?.resources?.thermal_lock});
-      if (sig === lastWorkspaceSig || busy(container)) return;
+      if (!force && (sig === lastWorkspaceSig || busy(container))) return;
       lastWorkspaceSig = sig;
 
       const open = new Set([...container.querySelectorAll('details[open]')].map(d => d.id).filter(Boolean));
@@ -883,13 +890,19 @@
         alert.className = 'alert-banner' + (meta.tone === 'bad' ? ' bad' : '');
         header.append(alert);
       }
+      if (run.automation?.spec.prompt_studio && activeWorkspaceTab !== 'prompts') {
+        header.append(studioLink('Open Prompt Studio', `project-${run.id}/prompts`));
+      }
 
       const tabs = element('div');
       tabs.className = 'tabs';
       tabs.setAttribute('role', 'tablist');
       const tabDefs = [
         ['workflow', 'Workflow'],
+        ...(run.automation?.spec.source_mode && !run.automation.spec.root_id
+          ? [['source', 'Source'], ['direction', 'Creative Direction']] : []),
         ['story', 'Story'],
+        ...(run.automation?.spec.prompt_studio ? [['prompts', 'Prompt Studio']] : []),
         ['assets', 'Assets'],
         ['queue', 'Queue'],
         ['exports', 'Exports'],
@@ -909,6 +922,8 @@
 
       let body;
       if (activeWorkspaceTab === 'story') body = buildStoryTab(run);
+      else if (['source','direction'].includes(activeWorkspaceTab)) body = buildSourceWorkspace(run,activeWorkspaceTab);
+      else if (activeWorkspaceTab === 'prompts') body = buildPromptStudio(run);
       else if (activeWorkspaceTab === 'assets') body = buildAssetsTab(run, open);
       else if (activeWorkspaceTab === 'queue') body = buildQueueTab(run);
       else if (activeWorkspaceTab === 'exports') body = buildExportsTab(run, open);
@@ -925,9 +940,9 @@
       activeWorkspaceTab = tab || 'workflow';
       lastWorkspaceSig = '';
       if (view === 'project' && projectId) {
-        renderWorkspace(latestProductions.find(r => r.id === projectId));
+        renderWorkspace(latestProductions.find(r => r.id === projectId), true);
       } else {
-        renderOverview(latestProductions);
+        renderOverview(latestProductions, true);
       }
     });
 
@@ -982,6 +997,8 @@
       if (saved) control.value = saved;
       control.addEventListener('change', () => localStorage.setItem('studio-preference-' + name, control.value));
     }
+    setupCreativeWizard();
+    setupSourceWizard();
 
     byId('production-form').addEventListener('submit', async event => {
       event.preventDefault();
@@ -989,6 +1006,9 @@
       button.disabled = true;
       byId('create-error').hidden = true;
       try {
+        const brief = approvedCreativeBrief();
+        const source = selectedSourceInput();
+        if (source && !brief) throw new Error('Approve the creative brief before starting Source to Cinema.');
         const payload = {
           project_id: Number(byId('production-project').value) || null,
           name: byId('production-name').value,
@@ -997,14 +1017,17 @@
           routing: byId('production-routing').value || null,
           web_research: byId('production-research').checked,
           auto_assets: byId('production-assets').checked,
-          duration: byId('production-full').checked ? Number(byId('production-duration').value) : null,
+          duration: brief || byId('production-full').checked ? Number(byId('production-duration').value) : null,
           language: byId('production-language').value,
           layout: byId('production-layout').value,
           visual_style: byId('production-style').value,
-          visual_mode: byId('production-visuals').value,
+          visual_mode: brief ? 'cinematic' : byId('production-visuals').value,
           chapter_length: Number(byId('production-chapters').value),
           final_size: Number(byId('production-size').value),
           reuse_references: byId('production-references').checked,
+          creative_brief: brief,
+          source_mode: Boolean(source),
+          visual_only: source?.visualOnly || false,
         };
         const signature = JSON.stringify(payload);
         if (!pendingProduction || pendingProduction.signature !== signature) {
@@ -1012,12 +1035,19 @@
         }
         const run = await api('productions', postJson({...payload, request_key: pendingProduction.key}));
         pendingProduction = null;
+        let referenceError = brief ? await uploadWizardReferences(run.id) : '';
+        if (source) {
+          try { await uploadSourceInput(run.id,source); }
+          catch (error) { referenceError = 'Project created. Retry PDF upload in Source. ' + error.message; }
+        }
+        clearCreativeDraft();
+        clearSourceWizard();
         byId('production-dialog').close();
-        byId('production-notice').textContent = 'Production queued.';
+        byId('production-notice').textContent = referenceError || 'Production queued.';
         byId('production-name').value = '';
         byId('production-topic').value = '';
         await Promise.all([refreshProductions(), updateProjectChoices()]);
-        location.hash = `project-${run.id}/workflow`;
+        location.hash = `project-${run.id}/${source ? 'source' : 'workflow'}`;
       } catch (error) {
         byId('production-notice').textContent = error.message;
         byId('create-error').textContent = error.message;

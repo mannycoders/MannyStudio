@@ -117,12 +117,19 @@ class Media:
             db.execute("BEGIN IMMEDIATE")
             return self.enqueue(db, workflow_id, shot, kind, route, refs, source_id, label, retry)
 
-    def enqueue(self, db, workflow_id, shot, kind, route, refs=(), source_id=None, label="", retry=False):
-        project_id, shots, prompts = self.storyboard(db, workflow_id)
+    def enqueue(self, db, workflow_id, shot, kind, route, refs=(), source_id=None, label="", retry=False,
+                prompt_override=None):
         if kind == "reference":
+            project = db.execute("""
+                SELECT w.project_id FROM workflows w JOIN productions p ON p.workflow_id=w.id WHERE w.id=?
+            """, (workflow_id,)).fetchone()
+            if project is None:
+                raise LookupError("Production not found.")
+            project_id = project[0]
             shot = 0
             prompt = f"Import an image reference for {label}."
         else:
+            project_id, shots, prompts = self.storyboard(db, workflow_id)
             if not 1 <= shot <= len(shots):
                 raise ValueError("Invalid storyboard shot.")
             panel = shots[shot - 1]
@@ -142,6 +149,8 @@ class Media:
                     known = ", ".join(f"{item['name']}: {item['appearance'][:75]}" for item in cast
                                       if item["name"].casefold() in prompt.casefold())
                     prompt = f"Style: {spec['style']}. " + prompt + (f" Keep character design: {known}." if known else "")
+        if prompt_override:
+            prompt = prompt_override
         if refs and (kind == "reference" or route in {"sd_cli", "ffmpeg", "cogvideo", "cinematic"}):
             raise ValueError("The selected route cannot use character references.")
         references = [self.get_input(db, ref_id, project_id, "reference") for ref_id in refs]
@@ -202,15 +211,17 @@ class Media:
         return self.as_input(row)
 
     def as_input(self, row):
+        root = self.root.absolute()
+        production = root / f"production-{row['workflow_id']:06d}"
         path = (self.root / row["filename"]).resolve()
-        if not path.is_relative_to(self.root.resolve()) or not path.is_file():
+        if production.resolve() != production or not path.is_relative_to(production) or not path.is_file():
             raise ValueError("The stored asset is missing.")
         return MediaInput(path, row["mime"], row["label"])
 
     def asset(self, job_id):
         with self.engine.db() as db:
             row = db.execute("""
-                SELECT m.filename,m.mime,m.label FROM media_tasks m JOIN jobs j ON j.id=m.job_id
+                SELECT m.filename,m.mime,m.label,j.workflow_id FROM media_tasks m JOIN jobs j ON j.id=m.job_id
                 WHERE m.job_id=? AND j.state='completed'
             """, (job_id,)).fetchone()
         if row is None:
@@ -252,12 +263,17 @@ class Media:
                 }.get(row["kind"], "references")
                 relative = Path(f"production-{row['workflow_id']:06d}") / folder / f"{row['kind']}-{job_id}-{uuid4().hex[:8]}{extension}"
                 destination = self.root / relative
+                if destination.parent.resolve() != destination.parent.absolute():
+                    destination = None
+                    raise ValueError("The production asset folder is redirected.")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(source, destination)
                 db.execute("UPDATE media_tasks SET filename=?,mime=? WHERE job_id=?", (relative.as_posix(), mime, job_id))
                 if details is not None or subtitle is not None:
-                    db.execute("UPDATE post_tasks SET details=?,subtitle=? WHERE job_id=?",
-                               (json.dumps(details, ensure_ascii=False), subtitle, job_id))
+                    db.execute("""
+                        INSERT INTO post_tasks(job_id,options,details,subtitle) VALUES (?,'{}',?,?)
+                        ON CONFLICT(job_id) DO UPDATE SET details=excluded.details,subtitle=excluded.subtitle
+                    """, (job_id, json.dumps(details, ensure_ascii=False), subtitle))
                 db.execute("""
                     UPDATE jobs SET state='completed',provider=?,lease_id=NULL,lease_until=NULL,
                         message='',ready_at=0 WHERE id=?
@@ -313,17 +329,19 @@ class Media:
             self.engine.finish(job, "paused", ready_at=status["retry_at"], message=status["message"])
             return
         if route in {"sd_cli", "ffmpeg", "story_card"}:
-            ok, reason = self.engine.check_local_resources(job)
+            ok, reason = self.engine.check_local_resources(job, route)
             if not ok:
                 return
         adapter = self.providers[route]
         prompt = job["prompt"]
-        if job["routing"] == "auto_production":
+        spec = {}
+        if job["routing"] == "auto_production" or route == "cloudflare":
             with self.engine.db() as db:
-                spec = json.loads(db.execute("SELECT spec FROM autonomous_runs WHERE workflow_id=?",
-                                             (job["workflow_id"],)).fetchone()[0])
-                title = db.execute("SELECT name FROM workflows WHERE id=?", (job["workflow_id"],)).fetchone()[0]
-                _, panels, _ = self.storyboard(db, job["workflow_id"])
+                run = db.execute("SELECT spec FROM autonomous_runs WHERE workflow_id=?", (job["workflow_id"],)).fetchone()
+                spec = json.loads(run[0]) if run else {}
+                if route == "story_card":
+                    title = db.execute("SELECT name FROM workflows WHERE id=?", (job["workflow_id"],)).fetchone()[0]
+                    _, panels, _ = self.storyboard(db, job["workflow_id"])
         try:
             if not adapter.configured:
                 adapter.check()
@@ -342,15 +360,17 @@ class Media:
                 output = Path(directory) / ("render.mp4" if task["kind"] == "video" else "render.png")
                 if route == "story_card":
                     adapter.render(title, panels[task["shot"] - 1], spec["style"], spec["layout"], task["shot"], output)
-                elif route == "cloudflare" and job["routing"] == "auto_production":
-                    adapter.render(prompt, output, references, source, layout=spec["layout"])
+                elif route == "cloudflare":
+                    layout = spec.get("layout","horizontal") if task["kind"] == "image" else "horizontal"
+                    adapter.render(prompt, output, references, source, layout=layout)
                 else:
                     adapter.render(prompt, output, references, source)
                 self.save(job["id"], output, job["lease_id"], route)
         except (ValueError, FileNotFoundError) as error:
             self.engine.finish(job, "failed", name=route, message=str(error))
         except ProviderError as error:
-            self.engine.record(route, error, job["id"])
+            if error.state not in {"thermal", "ram", "sensor"}:
+                self.engine.record(route, error, job["id"])
             can_fallback = (route == "cloudflare" and job["routing"] in {"auto", "auto_production"}
                             and any(row["name"] == "sd_cli" for row in ready))
             if can_fallback and error.state in {"quota", "unavailable", "access"}:

@@ -13,10 +13,12 @@ from cryptography.fernet import InvalidToken
 from .agents import AGENTS, MANUAL_ROUTES, compact, parse_output
 from .autonomy import Automation
 from .media import Media
+from .media_providers import set_resource_guard
 from .production import Productions, outputs_before
 from .providers import Gemini, Ollama, ProviderError
 from .monitor import INTEGRATIONS, Monitor, exception_reason
 from .resources import ResourceGuard
+from .source_cinema import SourceCinema
 from .storage import DEFAULT_SETTINGS, CredentialVault, initialize_storage
 
 DATA_DIR = Path(__file__).resolve().parent.parent / ".manny"
@@ -26,14 +28,16 @@ LEASE_SECONDS = 600
 class Engine:
     def __init__(self, database: Path = DATA_DIR / "studio.sqlite3"):
         self.database = database
-        self.resources = ResourceGuard()
+        self.resources = ResourceGuard(on_lock_change=self._save_thermal_lock)
+        set_resource_guard(self._subprocess_thermal_check)
         self.wake = Event()
         self.monitor = Monitor(self)
         self.productions = Productions(self)
         self.autonomy = Automation(self)
+        self.source_cinema = SourceCinema(self)
         self.vault = CredentialVault(database.parent / "credentials.key")
         self.providers = {provider.name: provider for provider in (
-            Ollama(self.settings), Gemini(self.gemini_key, self.settings),
+            Ollama(self.settings, workdir=database.parent), Gemini(self.gemini_key, self.settings),
         )}
         self.media = Media(self)
         self.providers.update(self.media.providers)
@@ -76,11 +80,36 @@ class Engine:
             ).fetchone():
                 db.execute("INSERT INTO provider_credentials VALUES ('gemini', ?, 1)",
                            (self.vault.encrypt(legacy_key),))
+            lock_row = db.execute("SELECT value FROM system_parameters WHERE name='thermal_lock'").fetchone()
+            reason_row = db.execute("SELECT value FROM system_parameters WHERE name='thermal_reason'").fetchone()
+            self.resources.restore_lock(
+                bool(lock_row and lock_row["value"] == "1"),
+                reason_row["value"] if reason_row else "",
+            )
+
+    def _save_thermal_lock(self, locked: bool, reason: str) -> None:
+        try:
+            with self.db() as db:
+                db.execute("INSERT OR REPLACE INTO system_parameters(name, value) VALUES ('thermal_lock', ?)",
+                           ("1" if locked else "0",))
+                db.execute("INSERT OR REPLACE INTO system_parameters(name, value) VALUES ('thermal_reason', ?)",
+                           (reason if locked else "",))
+        except sqlite3.Error:
+            pass
+
+    def _subprocess_thermal_check(self, gpu_required=False):
+        settings = self.settings()
+        ok, kind, reason, cooldown = self.resources.check_local(settings, gpu_required=gpu_required)
+        if not ok:
+            self.monitor.event(f"resources.{kind}", "error" if kind == "thermal" else "warning", reason)
+            return ProviderError(kind, reason, 3600 if kind == "thermal" else cooldown)
 
     def settings(self) -> dict:
         with self.db() as db:
             rows = dict(db.execute("SELECT name, value FROM system_parameters").fetchall())
-        return {name: type(default)(rows[name]) for name, default in DEFAULT_SETTINGS.items()}
+        values = {name: type(default)(rows[name]) for name, default in DEFAULT_SETTINGS.items()}
+        values["max_gpu_temp_c"] = min(values["max_gpu_temp_c"], 75)
+        return values
 
     def save_settings(self, values: dict):
         with self.db() as db:
@@ -225,7 +254,9 @@ class Engine:
         for row in rows:
             provider = self.providers[row["name"]]
             row.update(model=provider.model, configured=provider.configured)
-            if not provider.configured:
+            if row["name"] == "cogvideo":
+                row.update(state="access", retry_at=0, message="Disabled. Use Google Flow manual handoff.")
+            elif not provider.configured:
                 row.update(state="unconfigured", retry_at=0,
                            message="Configure this provider in Admin.")
             elif row["retry_at"] and row["retry_at"] <= time.time():
@@ -264,7 +295,10 @@ class Engine:
                         WHERE name=? AND (state!='quota' OR retry_at<=?)
                     """, (time.time(), row["name"], time.time()))
                     if not self.resources.thermal_lock:
-                        db.execute("UPDATE jobs SET ready_at=0 WHERE state='paused'")
+                        db.execute(
+                            "UPDATE jobs SET ready_at=0 WHERE state='paused' "
+                            "AND message NOT LIKE 'Available RAM%' AND message NOT LIKE 'GPU temperature%'"
+                        )
         self.wake.set()
         return self.status()
 
@@ -282,6 +316,8 @@ class Engine:
                     AND NOT EXISTS (SELECT 1 FROM jobs WHERE state='running' AND lease_until>?)
                     AND NOT EXISTS (SELECT 1 FROM autonomous_runs a
                                     WHERE a.workflow_id=candidate.workflow_id AND a.control!='active')
+                    AND NOT (candidate.state='paused' AND candidate.message LIKE 'GPU temperature%'
+                             AND EXISTS (SELECT 1 FROM system_parameters WHERE name='thermal_lock' AND value='1'))
                     AND (candidate.is_media=1 OR NOT EXISTS (
                         SELECT 1 FROM jobs AS previous WHERE previous.workflow_id=candidate.workflow_id
                         AND previous.is_media=0 AND previous.id<candidate.id AND previous.state!='completed'
@@ -312,7 +348,9 @@ class Engine:
                            (job["workflow_id"],))
 
     def agent_result(self, job, text: str, data: dict) -> dict:
-        result = parse_output(job["agent"], text)
+        result = parse_output(job["agent"], text, data.get("cinematic", False))
+        if job["agent"] == "storyboard" and data.get("cinematic") and len(result["shots"]) != data["shot_count"]:
+            raise ValueError("The storyboard needs the planned number of shots.")
         if job["agent"] == "research":
             result.update(data["research"])
         if job["agent"] == "prompts":
@@ -339,7 +377,7 @@ class Engine:
 
     def check_local_resources(self, job, name=None) -> tuple[bool, str]:
         settings = self.settings()
-        ok, kind, reason, cooldown = self.resources.check_local(settings)
+        ok, kind, reason, cooldown = self.resources.check_local(settings, gpu_required=name == "sd_cli")
         if ok:
             return True, ""
         if settings.get("unload_idle_ollama", 1):
@@ -350,9 +388,9 @@ class Engine:
         return False, kind
 
     @staticmethod
-    def _cache_key(provider_name: str, model: str, prompt: str, schema) -> str:
+    def _cache_key(provider_name: str, model: str, prompt: str, schema, project_id=None) -> str:
         payload = json.dumps(
-            {"provider": provider_name, "model": model, "prompt": prompt, "schema": schema},
+            {"provider": provider_name, "model": model, "prompt": prompt, "schema": schema, "project": project_id},
             ensure_ascii=False, sort_keys=True, separators=(",", ":"),
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -374,6 +412,9 @@ class Engine:
             )
 
     def execute(self, job):
+        if job["routing"] in {"source_pages", "source_treatment"}:
+            self.source_cinema.execute(job)
+            return
         if job["is_media"]:
             self.media.execute(job)
             return
@@ -389,8 +430,14 @@ class Engine:
             "local_only": ("ollama",),
             "local_first": ("ollama", "gemini"),
             "cloud_first": ("gemini", "ollama"),
+            "studio_gemini": ("gemini",),
         }
+        if data and data.get("cinematic") and job["agent"] in {"storyboard", "prompts"}:
+            routes[job["routing"]] = ("gemini",)
         retry_times = []
+        with self.db() as db:
+            owner = db.execute("SELECT project_id FROM workflows WHERE id=?", (job["workflow_id"],)).fetchone()
+        project_id = owner[0] if owner else None
         for name in routes[job["routing"]]:
             row = status[name]
             if not row["configured"]:
@@ -401,20 +448,30 @@ class Engine:
                 continue
             provider = self.providers[name]
             schema = (data.get("schema") or AGENTS[job["agent"]].output.model_json_schema()) if data else None
-            cache_key = None if (data and job["format_attempts"]) else self._cache_key(name, provider.model, prompt, schema)
+            cache_key = None if (job["format_attempts"] or job["revision"]) else self._cache_key(
+                name, provider.model, prompt, schema, project_id
+            )
             if cache_key:
                 cached = self._cached_response(cache_key)
                 if cached is not None:
                     try:
                         result = self.agent_result(job, cached, data) if data else cached
-                        self.record(name, None)
                         self.finish(job, "completed", name=name, result=result)
                         return
                     except ValueError:
                         pass
             if name == "ollama":
-                ok, kind = self.check_local_resources(job, name)
+                settings = self.settings()
+                ok, kind, reason, cooldown = self.resources.check_local(settings, gpu_required=True)
                 if not ok:
+                    if settings.get("unload_idle_ollama", 1):
+                        provider.unload()
+                    self.monitor.event(f"resources.{kind}", "warning" if kind == "ram" else "error", reason, job["id"])
+                    if job["routing"] == "local_first" and status["gemini"]["configured"]:
+                        retry_times.append(time.time() + (3600 if kind == "thermal" else cooldown))
+                        continue
+                    self.finish(job, "paused", ready_at=time.time() + (3600 if kind == "thermal" else cooldown),
+                                name=name, message=reason)
                     return
             try:
                 provider.check()
@@ -438,6 +495,12 @@ class Engine:
                     self.finish(job, "queued", message="Retrying structured output.", format_retry=True)
                 return
             except ProviderError as error:
+                if error.state in {"thermal", "ram", "sensor"}:
+                    if name == "ollama":
+                        provider.unload()
+                    self.finish(job, "paused", name=name, message=str(error),
+                                ready_at=time.time() + error.retry_after)
+                    return
                 self.record(name, error, job["id"])
                 if error.state == "rejected":
                     self.finish(job, "failed", name=name, message=str(error))

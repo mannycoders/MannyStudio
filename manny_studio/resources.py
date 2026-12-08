@@ -123,12 +123,21 @@ def unload_ollama(model: str = "qwen2.5:1.5b", base: str = "http://127.0.0.1:114
 
 
 class ResourceGuard:
-    def __init__(self, cache_seconds: float = 5.0):
+    def __init__(self, cache_seconds: float = 5.0, on_lock_change=None):
         self.cache_seconds = cache_seconds
         self._last_read = 0.0
         self._cached = {}
         self.thermal_lock = False
         self.thermal_reason = ""
+        self.on_lock_change = on_lock_change
+
+    def restore_lock(self, locked: bool, reason: str = "") -> None:
+        self.thermal_lock = bool(locked)
+        self.thermal_reason = reason if self.thermal_lock else ""
+
+    def _notify_lock(self) -> None:
+        if self.on_lock_change:
+            self.on_lock_change(self.thermal_lock, self.thermal_reason)
 
     def snapshot(self, *, fresh: bool = False) -> dict:
         now = time.time()
@@ -142,11 +151,11 @@ class ResourceGuard:
             "thermal_reason": self.thermal_reason,
         }
 
-    def check_local(self, settings: dict) -> tuple[bool, str, str, int]:
+    def check_local(self, settings: dict, *, gpu_required=False) -> tuple[bool, str, str, int]:
         if self.thermal_lock:
             return False, "thermal", self.thermal_reason, 0
         snap = self.snapshot()
-        max_temp = settings.get("max_gpu_temp_c", 75)
+        max_temp = min(settings.get("max_gpu_temp_c", 75), 75)
         gpu_temp = snap.get("gpu_temp_c")
         if gpu_temp is not None and gpu_temp >= max_temp:
             self.thermal_lock = True
@@ -154,26 +163,33 @@ class ResourceGuard:
                 f"GPU temperature {gpu_temp}°C reached thermal limit ({max_temp}°C). "
                 "Allow laptop to cool, verify fan operation, and acknowledge in Admin."
             )
+            self._notify_lock()
             return False, "thermal", self.thermal_reason, 0
         min_ram = settings.get("min_free_ram_mb", 768)
         free_ram = snap.get("ram_free_mb")
-        if free_ram is not None and free_ram < min_ram:
-            cooldown = settings.get("resource_cooldown_seconds", 60)
-            return (
-                False,
-                "ram",
-                f"Available RAM ({free_ram} MB) is below the {min_ram} MB threshold; waiting {cooldown}s.",
-                cooldown,
-            )
+        commit = snap.get("commit_free_mb")
+        cooldown = settings.get("resource_cooldown_seconds", 60)
+        if free_ram is None or (sys.platform == "win32" and commit is None):
+            return False, "sensor", "Resource readings unavailable: Windows memory status.", cooldown
+        if gpu_required and gpu_temp is None:
+            return False, "sensor", "Resource readings unavailable: NVIDIA GPU temperature.", cooldown
+        if free_ram < min_ram or (commit is not None and commit < min_ram):
+            return False, "ram", f"Available RAM or commit below {min_ram} MB; waiting {cooldown}s.", cooldown
+        if gpu_required and snap.get("gpu_vram_total_mb", 0) - snap.get("gpu_vram_used_mb", 0) < 512:
+            return False, "ram", "Available GPU memory below 512 MB; waiting for VRAM.", cooldown
         return True, "ok", "", 0
 
     def acknowledge_thermal(self, max_temp_c: int) -> dict:
+        max_temp_c = min(max_temp_c, 75)
         snap = self.snapshot(fresh=True)
         gpu_temp = snap.get("gpu_temp_c")
+        if self.thermal_lock and gpu_temp is None:
+            raise ValueError("GPU temperature is unavailable. Restore sensor readings before clearing the lock.")
         if gpu_temp is not None and gpu_temp >= max_temp_c:
             raise ValueError(
                 f"GPU temperature is still {gpu_temp}°C (limit {max_temp_c}°C). Wait for cooling first."
             )
         self.thermal_lock = False
         self.thermal_reason = ""
+        self._notify_lock()
         return self.snapshot()

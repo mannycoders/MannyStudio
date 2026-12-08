@@ -44,7 +44,7 @@
         </label>
         <label>Maximum GPU temperature (°C)
           <small class="muted">Trigger a manual thermal safety lock if GPU temperature reaches this limit.</small>
-          <input id="max_gpu_temp_c" type="number" min="50" max="90" required>
+          <input id="max_gpu_temp_c" type="number" min="50" max="75" required>
         </label>
         <label>Memory cooldown (seconds)
           <small class="muted">Wait time before retrying a job paused due to low available RAM.</small>
@@ -269,7 +269,7 @@
       const metricCards = [
         ['RAM', res.ram_free_mb != null ? `${res.ram_free_mb} / ${res.ram_total_mb} MB free (${res.ram_load_pct}%)` : 'Unavailable'],
         ['Virtual Commit', res.commit_free_mb != null ? `${res.commit_free_mb} MB free` : 'Unavailable'],
-        ['GPU Temp', res.gpu_temp_c != null ? `${res.gpu_temp_c} °C (limit ${limits.max_gpu_temp_c ?? 75} °C)` : 'No NVIDIA GPU'],
+        ['GPU Temp', res.gpu_temp_c != null ? `${res.gpu_temp_c} °C (limit ${limits.max_gpu_temp_c ?? 75} °C)` : 'Temperature unavailable'],
         ['GPU VRAM', res.gpu_vram_total_mb != null ? `${res.gpu_vram_used_mb} / ${res.gpu_vram_total_mb} MB` : 'Unavailable'],
         ['Thermal Lock', res.thermal_lock ? 'ACTIVE' : 'Clear'],
         ['Queue Active', `${health.queue?.running || 0} running · ${health.queue?.paused || 0} paused`],
@@ -292,7 +292,8 @@
         `Safety limits: Min Free RAM ${limits.min_free_ram_mb ?? 768} MB · Max GPU ${limits.max_gpu_temp_c ?? 75} °C · Cooldown ${limits.resource_cooldown_seconds ?? 60}s · Unload Ollama ${limits.unload_idle_ollama ? 'On' : 'Off'}`,
       ].map(line => node('li', line)));
       const pausedTasks = productions.flatMap(run =>
-        [...run.stages, ...run.assets].filter(t => t.state === 'paused' && /RAM|GPU|thermal|cooldown/i.test(t.message || ''))
+        [...run.stages, ...run.assets].filter(t => t.state === 'paused' &&
+          /RAM|GPU|thermal|cooldown|resource readings/i.test(t.message || ''))
           .map(t => `${run.name} · ${t.label || t.kind}: ${t.message}`)
       );
       el('resource-paused-jobs').replaceChildren(...(pausedTasks.length

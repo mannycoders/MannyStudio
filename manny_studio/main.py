@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+import json
+import sys
 from asyncio import to_thread
 from html import escape
 from pathlib import Path
@@ -9,7 +11,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -17,13 +19,42 @@ from .engine import Engine
 from .monitor import INTEGRATIONS, exception_reason
 from .media import UPLOAD_LIMIT
 from .post_render import VARIANTS
+from .prompt_studio import CreativeBrief, ShotEdit, studio_snapshot, latest_bible, shot_window, clip_metadata
+from .source_cinema import Rights, SourceType, Transform, Treatment, run_pdf
 
 engine = Engine()
 
 
+@contextmanager
+def workspace_worker_lock():
+    if sys.platform != "win32":
+        yield
+        return
+    import msvcrt
+
+    folder = engine.database.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "worker.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise RuntimeError("Another Manny Studio process already owns this workspace queue.") from None
+        yield
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    with workspace_worker_lock():
+        async with run_workspace():
+            yield
+
+
+@asynccontextmanager
+async def run_workspace():
     engine.initialize()
+    engine.resources.check_local(engine.settings())
+    engine.productions.recover_deletions()
     engine.monitor.start()
     stop = Event()
     def run_worker():
@@ -51,6 +82,16 @@ app = FastAPI(title="Manny Studio", lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
+@app.middleware("http")
+async def protect_local_changes(request: Request, call_next):
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        if (origin and origin != expected) or request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail": "Open Manny Studio directly to make changes."}, status_code=403)
+    return await call_next(request)
+
+
 Routing = Literal["local_only", "local_first", "cloud_first"]
 
 
@@ -60,6 +101,8 @@ class TextJob(BaseModel):
 
 
 class SystemSettings(BaseModel):
+    source_max_mb: int | None = Field(default=None, ge=1, le=64)
+    source_max_pages: int | None = Field(default=None, ge=1, le=120)
     default_routing: Routing
     ollama_context: int = Field(ge=512, le=4096)
     ollama_output: int = Field(ge=32, le=1024)
@@ -67,7 +110,7 @@ class SystemSettings(BaseModel):
     production_visuals: Literal["prefer_ai", "illustration", "manual"] = "prefer_ai"
     speech_engine: Literal["prefer_piper", "espeak"] = "prefer_piper"
     min_free_ram_mb: int | None = Field(default=None, ge=128, le=16384)
-    max_gpu_temp_c: int | None = Field(default=None, ge=50, le=90)
+    max_gpu_temp_c: int | None = Field(default=None, ge=50, le=75)
     resource_cooldown_seconds: int | None = Field(default=None, ge=10, le=600)
     unload_idle_ollama: int | None = Field(default=None, ge=0, le=1)
     idle_poll_seconds: int | None = Field(default=None, ge=2, le=30)
@@ -99,6 +142,9 @@ class WorkflowInput(BaseModel):
 
 
 class ProductionInput(BaseModel):
+    source_mode: bool = False
+    visual_only: bool = False
+    creative_brief: CreativeBrief | None = None
     final_size: Literal[720, 1080] = 720
     name: str = Field(default="", max_length=120)
     topic: str = Field(min_length=1, max_length=400)
@@ -226,7 +272,7 @@ def post_script():
 
 
 @app.get("/studio/{filename}")
-def studio_static(filename: Literal["studio.css", "studio.js"]):
+def studio_static(filename: Literal["studio.css", "studio.js", "prompt-studio.js", "source-cinema.js"]):
     return FileResponse(Path(__file__).with_name(filename))
 
 
@@ -262,8 +308,10 @@ def system_health():
 @app.get("/api/admin/resources")
 def resource_status():
     settings = engine.settings()
+    engine.resources.snapshot(fresh=True)
+    engine.resources.check_local(settings)
     return {
-        "resources": engine.resources.snapshot(fresh=True),
+        "resources": engine.resources.snapshot(),
         "limits": {
             "min_free_ram_mb": settings["min_free_ram_mb"],
             "max_gpu_temp_c": settings["max_gpu_temp_c"],
@@ -288,7 +336,11 @@ def acknowledge_thermal():
 
 @app.post("/api/admin/resources/unload-ollama")
 def unload_ollama_model():
-    engine.providers["ollama"].unload()
+    with engine.db() as db:
+        if db.execute("SELECT 1 FROM jobs WHERE state='running'").fetchone():
+            raise HTTPException(409, "Wait for the current job before unloading Ollama.")
+    if not engine.providers["ollama"].unload():
+        raise HTTPException(503, "Could not reach Ollama to confirm unloading.")
     return {"unloaded": True, "resources": engine.resources.snapshot(fresh=True)}
 
 
@@ -319,7 +371,7 @@ def pending_actions():
 def update_settings(settings: SystemSettings):
     if settings.ollama_output >= settings.ollama_context:
         raise HTTPException(422, "Ollama output must be smaller than its context.")
-    engine.save_settings(settings.model_dump(exclude_unset=True))
+    engine.save_settings(settings.model_dump(exclude_unset=True, exclude_none=True))
     return admin_settings()
 
 
@@ -345,6 +397,8 @@ def media_settings():
 
 @app.put("/api/admin/video")
 def update_video_settings(settings: VideoSettings):
+    if not settings.clear:
+        raise HTTPException(409, "BigModel is disabled. Use the Google Flow manual handoff.")
     key = settings.key.get_secret_value().strip()
     if (not settings.clear and (not key or not settings.free_confirmed or any(c.isspace() for c in key))) or (settings.clear and key):
         raise HTTPException(422, "Confirm a dedicated BigModel account for the free model.")
@@ -448,23 +502,132 @@ def create_production(production: ProductionInput):
     if not topic:
         raise HTTPException(422, "Enter a production topic.")
     spec = None
+    if production.source_mode and (not production.creative_brief or not production.duration or production.duration > 120):
+        raise HTTPException(422, "Source to Cinema requires an approved brief and a duration from 15 to 120 seconds.")
     if production.duration:
         spec = {"duration": production.duration, "language": production.language,
                 "layout": production.layout, "style": production.visual_style.strip() or "Cinematic",
                 "visual_mode": production.visual_mode, "chapter_length": production.chapter_length,
                 "reuse_references": production.reuse_references, "final_size": production.final_size}
+        if production.source_mode:
+            spec.update(source_mode=True, visual_only=production.visual_only,
+                        chapter_length=min(production.chapter_length, 60))
+    bible = None
+    if production.creative_brief:
+        if not spec or spec["visual_mode"] != "cinematic":
+            raise HTTPException(422, "Prompt Studio requires a duration and cinematic clips.")
+        bible = production.creative_brief.model_dump()
+        sizes = [len(value) for fields in bible["sections"].values() for value in fields.values()]
+        if sum(sizes) > 9000 or any(size > 1600 for size in sizes):
+            raise HTTPException(422, "The creative brief is too long. Keep sections concise.")
+        bible.update(title=name or topic[:120], topic=topic, duration=spec["duration"], layout=spec["layout"],
+                     resolution=spec["final_size"], mode=production.mode, language=production.language,
+                     visual_style=spec["style"])
+        spec.update(prompt_studio=True, fps=bible["fps"], generate_references=bible["references"])
+        sound = bible["sections"].get("audio", {})
+        disabled = {"none", "no", "off", "disabled"}
+        spec.update(music=None if sound.get("background_music", "").lower() in disabled else "builtin",
+                    effect="builtin" if sound.get("sound_effects", "").lower() in {"yes","on","enabled"} else None,
+                    subtitles=sound.get("subtitles", "").lower() not in disabled)
     try:
         created = engine.productions.create(name or topic[:120], topic, production.mode,
                                            production.routing or engine.settings()["default_routing"],
                                            production.web_research, production.project_id,
                                            production.auto_assets and spec is None,
-                                           autonomous=spec, request_key=production.request_key if spec else None)
+                                           autonomous=spec, request_key=production.request_key if spec else None, bible=bible)
         engine.wake.set()
         return created
     except IntegrityError:
         raise HTTPException(404, "Project not found.") from None
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
+
+
+@app.get("/api/productions/{workflow_id}/source")
+def get_production_source(workflow_id: int):
+    try:
+        with engine.db() as db:
+            return engine.source_cinema.state(workflow_id,db)
+    except LookupError as error:
+        raise HTTPException(404,str(error)) from None
+
+
+@app.put("/api/productions/{workflow_id}/source")
+async def upload_production_source(workflow_id: int, request: Request, rights: Rights,
+                                   consent: Literal["yes"], title: str = "Source.pdf",
+                                   source_type: SourceType = "auto", first: int = 1,
+                                   last: int | None = None, attribution: str = ""):
+    if request.headers.get("content-type") not in {"application/pdf", "application/octet-stream"}:
+        raise HTTPException(415, "Choose a PDF file.")
+    get_production_source(workflow_id)
+    limit = engine.settings()["source_max_mb"] * 1024 * 1024
+    engine.media.root.mkdir(parents=True,exist_ok=True)
+    temporary = None
+    try:
+        size = 0
+        with NamedTemporaryFile(dir=engine.media.root, suffix=".pdf", delete=False) as target:
+            temporary = Path(target.name)
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, "The PDF exceeds the configured upload limit.")
+                target.write(chunk)
+        return await to_thread(engine.source_cinema.attach, workflow_id, temporary,
+                               Path(title).name[:180],source_type,rights,attribution[:600],first,last)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
+    except LookupError as error:
+        raise HTTPException(404,str(error)) from None
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
+
+
+@app.get("/api/productions/{workflow_id}/source/file")
+def production_source_file(workflow_id: int, page: int | None = None):
+    info = get_production_source(workflow_id)["source"]
+    if not info:
+        raise HTTPException(404,"PDF has not been uploaded.")
+    path = engine.source_cinema.path(workflow_id)
+    if page is None:
+        return FileResponse(path, filename=info["title"], media_type="application/pdf")
+    if not info["first_page"] <= page <= info["last_page"]:
+        raise HTTPException(404,"That page is outside the selected range.")
+    try:
+        _, contents = run_pdf(path,page,page,preview=True)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
+    return Response(contents,media_type="application/pdf",
+                    headers={"X-Content-Type-Options":"nosniff","Cache-Control":"no-store",
+                             "Content-Security-Policy":"default-src 'none'"})
+
+
+@app.put("/api/productions/{workflow_id}/source/type/{source_type}")
+def override_source_type(workflow_id: int, source_type: SourceType):
+    with engine.db() as db:
+        changed = db.execute("UPDATE source_documents SET source_type=? WHERE workflow_id=? AND approved=0",
+                             (source_type,workflow_id)).rowcount
+        if not changed:
+            raise HTTPException(409,"Source classification can be updated before treatment approval.")
+    return {"saved":True}
+
+
+@app.put("/api/productions/{workflow_id}/source/transform")
+def transform_source(workflow_id: int, preferences: Transform):
+    try:
+        engine.source_cinema.transform(workflow_id,preferences)
+    except (ValueError,LookupError) as error:
+        raise HTTPException(409,str(error)) from None
+    return {"queued":True}
+
+
+@app.put("/api/productions/{workflow_id}/source/approve/{version}")
+def approve_source(workflow_id: int, version: int, treatment: Treatment):
+    try:
+        engine.source_cinema.approve(workflow_id,version,treatment.model_dump())
+    except (ValueError,LookupError) as error:
+        raise HTTPException(409,str(error)) from None
+    return {"approved":True}
 
 
 @app.patch("/api/productions/{workflow_id}")
@@ -573,7 +736,30 @@ async def import_asset(job_id: int, request: Request):
                 if size > UPLOAD_LIMIT:
                     raise HTTPException(413, "The media file exceeds 64 MB.")
                 upload.write(chunk)
-        engine.media.save(job_id, path)
+        details = None
+        with engine.db() as db:
+            entry = db.execute("""
+                SELECT j.workflow_id,m.shot,m.kind,a.spec FROM media_tasks m JOIN jobs j ON j.id=m.job_id
+                LEFT JOIN autonomous_runs a ON a.workflow_id=j.workflow_id
+                WHERE j.id=? AND j.state='awaiting_input'
+            """, (job_id,)).fetchone()
+            if not entry:
+                raise LookupError("This asset is no longer awaiting import.")
+            spec = json.loads(entry["spec"]) if entry["spec"] else {}
+            if entry["kind"] == "video" and spec.get("prompt_studio"):
+                _, shots, _ = engine.media.storyboard(db, entry["workflow_id"])
+                start, end = shot_window(spec["duration"], len(shots), entry["shot"]-1)
+            else:
+                start = end = None
+        if start is not None:
+            details = await to_thread(clip_metadata, engine.media.providers["ffmpeg"].binary(), path)
+            if details["duration"] + 0.04 < end-start:
+                raise ValueError(f"This clip is {details['duration']:.2f}s. Shot {entry['shot']} needs at least {end-start:.2f}s.")
+            intended = {"horizontal": 16/9, "vertical": 9/16, "square": 1}[spec["layout"]]
+            details["warning"] = ("Aspect ratio differs. The export will preserve the full frame with padding."
+                                  if abs(details["width"] / details["height"] / intended - 1) > 0.05 else "")
+        engine.media.save(job_id, path, details=details)
+        engine.wake.set()
     except LookupError as error:
         raise HTTPException(409, str(error)) from None
     except ValueError as error:
@@ -581,6 +767,106 @@ async def import_asset(job_id: int, request: Request):
     finally:
         if path is not None:
             path.unlink(missing_ok=True)
+    return {"saved": True}
+
+
+@app.get("/api/productions/{workflow_id}/prompt-studio")
+def prompt_studio(workflow_id: int, download: bool = False):
+    try:
+        with engine.db() as db:
+            data = studio_snapshot(engine, db, workflow_id)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from None
+    if download:
+        lines = [f"# {data['bible']['title']}", f"Creative brief v{data['version']}", ""]
+        for shot in data["shots"]:
+            lines.extend([f"## Shot {shot['id']} ({shot['start_at']:.2f}–{shot['end_at']:.2f}s)",
+                          shot["prompt"] or "Prompt pending.", ""])
+        return PlainTextResponse("\n".join(lines), headers={"Content-Disposition": "attachment; filename=cinematic-prompts.md"})
+    return data
+
+
+@app.put("/api/productions/{workflow_id}/prompt-studio/bible")
+def revise_production_bible(workflow_id: int, revision: CreativeBrief):
+    sections = revision.sections
+    count = sum(map(len, (value for fields in sections.values() for value in fields.values())))
+    if count > 9000 or any(len(value) > 1600 for fields in sections.values() for value in fields.values()):
+        raise HTTPException(422, "Keep the approved brief within 9,000 characters.")
+    with engine.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("""
+            SELECT version,brief FROM production_bibles WHERE workflow_id=? ORDER BY version DESC LIMIT 1
+        """, (workflow_id,)).fetchone()
+        if not current:
+            raise HTTPException(404, "Open the parent production to revise the bible.")
+        revised = json.loads(current["brief"])
+        revised["sections"] = sections
+        if revised == json.loads(current["brief"]):
+            return {"version": current["version"]}
+        version = current["version"] + 1
+        db.execute("INSERT INTO production_bibles VALUES (?,?,?)",
+                   (workflow_id,version,json.dumps(revised,ensure_ascii=False)))
+    return {"version": version}
+
+
+@app.post("/api/productions/{workflow_id}/prompt-studio/reference/{asset_id}", status_code=202)
+def regenerate_studio_reference(workflow_id: int, asset_id: int):
+    with engine.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not latest_bible(db, workflow_id):
+            raise HTTPException(404, "This production has no approved creative brief.")
+        original = db.execute("""
+            SELECT m.label,j.prompt FROM jobs j JOIN media_tasks m ON m.job_id=j.id
+            WHERE j.id=? AND j.workflow_id=? AND m.kind='reference' AND j.state='completed'
+            AND j.provider='cloudflare'
+        """, (asset_id,workflow_id)).fetchone()
+        if not original:
+            raise HTTPException(409, "Choose a generated reference from this production.")
+        if db.execute("""
+            SELECT 1 FROM media_tasks m JOIN jobs j ON j.id=m.job_id WHERE j.workflow_id=?
+            AND m.kind='reference' AND m.label=? AND j.state IN ('queued','running','paused','awaiting_input')
+        """, (workflow_id,original["label"])).fetchone():
+            raise HTTPException(409, "A reference version is already pending.")
+        asset = engine.media.enqueue(db,workflow_id,0,"reference","cloudflare",
+                                     label=original["label"],prompt_override=original["prompt"])
+    engine.wake.set()
+    return {"id": asset}
+
+
+@app.put("/api/productions/{workflow_id}/prompt-studio/{shot}")
+def update_studio_shot(workflow_id: int, shot: int, edit: ShotEdit):
+    try:
+        with engine.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            data = studio_snapshot(engine, db, workflow_id)
+            if not 1 <= shot <= len(data["shots"]):
+                raise LookupError("Shot not found.")
+            row = db.execute("SELECT prompt_job FROM studio_shot_edits WHERE workflow_id=? AND shot=?",
+                             (workflow_id, shot)).fetchone()
+            job = row[0] if row else None
+            if edit.regenerate:
+                item = data["shots"][shot-1]
+                if not data["ready"] or not item["prompt"]:
+                    raise ValueError("Wait for the initial storyboard and prompt review.")
+                if item["prompt_state"] in {"queued","running","paused"}:
+                    raise ValueError("A prompt regeneration is already pending.")
+                if not engine.providers["gemini"].configured:
+                    raise ValueError("Configure Gemini in Admin to regenerate this prompt.")
+                prompt = ("Rewrite the following shot prompt for the selected video tool. Return only the standalone prompt in plain text. "
+                          "Preserve identity, wardrobe, setting, continuity, duration and restrictions. "
+                          "Use the new shot direction if supplied.\n" + item["prompt"] + "\nNew direction: " + edit.direction)
+                job = db.execute("INSERT INTO jobs(prompt,routing,workflow_id,revision) VALUES (?,'studio_gemini',?,1)",
+                                 (prompt, workflow_id)).lastrowid
+            db.execute("""
+                INSERT INTO studio_shot_edits VALUES (?,?,?,?) ON CONFLICT(workflow_id,shot)
+                DO UPDATE SET edits=excluded.edits,prompt_job=excluded.prompt_job
+            """, (workflow_id, shot, json.dumps({"prompt": "" if edit.regenerate else edit.prompt,
+                                                 "direction": edit.direction}), job))
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    engine.wake.set()
     return {"saved": True}
 
 

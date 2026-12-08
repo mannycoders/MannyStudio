@@ -15,6 +15,8 @@ DEFAULT_SETTINGS = {
     "resource_cooldown_seconds": 60,
     "unload_idle_ollama": 1,
     "idle_poll_seconds": 10,
+    "source_max_mb": 48,
+    "source_max_pages": 80,
 }
 
 
@@ -110,6 +112,36 @@ def initialize_storage(db):
             provider TEXT NOT NULL,
             response TEXT NOT NULL,
             created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS production_bibles (
+            workflow_id INTEGER NOT NULL REFERENCES productions(workflow_id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            brief TEXT NOT NULL,
+            PRIMARY KEY(workflow_id,version)
+        );
+        CREATE TABLE IF NOT EXISTS studio_shot_edits (
+            workflow_id INTEGER NOT NULL REFERENCES productions(workflow_id) ON DELETE CASCADE,
+            shot INTEGER NOT NULL,
+            edits TEXT NOT NULL DEFAULT '{}',
+            prompt_job INTEGER,
+            PRIMARY KEY(workflow_id,shot)
+        );
+        CREATE TABLE IF NOT EXISTS source_documents (
+            workflow_id INTEGER PRIMARY KEY REFERENCES productions(workflow_id) ON DELETE CASCADE,
+            digest TEXT NOT NULL, title TEXT NOT NULL, page_count INTEGER NOT NULL,
+            first_page INTEGER NOT NULL, last_page INTEGER NOT NULL,
+            source_type TEXT NOT NULL, rights TEXT NOT NULL, attribution TEXT NOT NULL,
+            preferences TEXT NOT NULL DEFAULT '{}', proposal TEXT,
+            proposal_version INTEGER NOT NULL DEFAULT 0, approved INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS source_treatments (
+            workflow_id INTEGER NOT NULL REFERENCES source_documents(workflow_id) ON DELETE CASCADE,
+            version INTEGER NOT NULL, treatment TEXT NOT NULL, PRIMARY KEY(workflow_id,version)
+        );
+        CREATE TABLE IF NOT EXISTS source_batches (
+            workflow_id INTEGER NOT NULL REFERENCES source_documents(workflow_id) ON DELETE CASCADE,
+            first_page INTEGER NOT NULL, last_page INTEGER NOT NULL,
+            job_id INTEGER NOT NULL, analysis TEXT, PRIMARY KEY(workflow_id,first_page)
         );
     """)
     db.execute("BEGIN IMMEDIATE")

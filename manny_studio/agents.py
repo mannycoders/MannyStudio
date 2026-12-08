@@ -62,6 +62,32 @@ class Prompts(BaseModel):
     prompts: Annotated[list[Line], Field(min_length=3, max_length=5)]
 
 
+class CinematicShot(Shot):
+    audio: str = Field(default="", max_length=220)
+    title: str = Field(default="", max_length=100)
+    scene: str = Field(default="", max_length=25)
+    lens: str = Field(default="", max_length=120)
+    depth_of_field: str = Field(default="", max_length=120)
+    emotion: str = Field(default="", max_length=140)
+    purpose: Line
+    characters: Annotated[list[Line], Field(max_length=5)]
+    movement: Line
+    lighting: Line
+    palette: Line
+    start: Line
+    end: Line
+    sound: Line
+    continuity: Line
+
+
+class CinematicStoryboard(BaseModel):
+    shots: list[CinematicShot] = Field(min_length=3, max_length=12)
+
+
+class CinematicPrompts(BaseModel):
+    prompts: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=32, max_length=1800)]] = Field(min_length=3, max_length=12)
+
+
 class Continuity(BaseModel):
     canon: Lines
     open_threads: Lines
@@ -122,15 +148,22 @@ def bounded_context(data, budget):
     return encoded
 
 
-def schema_for(agent_key, shot_count=None, compact_board=False):
-    schema = AGENTS[agent_key].output.model_json_schema()
+def output_model(agent_key, cinematic=False):
+    if cinematic and agent_key in {"storyboard", "prompts"}:
+        return {"storyboard": CinematicStoryboard, "prompts": CinematicPrompts}[agent_key]
+    return AGENTS[agent_key].output
+
+
+def schema_for(agent_key, shot_count=None, compact_board=False, cinematic=False):
+    schema = output_model(agent_key, cinematic).model_json_schema()
     if agent_key == "prompts" and shot_count:
         schema["properties"]["prompts"].update(minItems=shot_count, maxItems=shot_count)
-    if agent_key == "storyboard" and compact_board:
+    if agent_key == "storyboard" and (compact_board or cinematic):
         schema["properties"]["shots"].update(minItems=shot_count, maxItems=shot_count)
-        fields = schema["$defs"]["Shot"]["properties"]
-        for name, limit in {"framing": 48, "action": 85, "setting": 48, "audio": 95}.items():
-            fields[name]["maxLength"] = limit
+        if compact_board:
+            fields = schema["$defs"]["Shot"]["properties"]
+            for name, limit in {"framing": 48, "action": 85, "setting": 48, "audio": 95}.items():
+                fields[name]["maxLength"] = limit
     return schema
 
 
@@ -149,6 +182,12 @@ def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, source
     }
     if agent_key in direction:
         instruction += " " + direction[agent_key]
+    if schema.get("title") == "CinematicStoryboard":
+        instruction += (" Specify motivated motion, matching adjacent end and start states, and feasible blocking within each shot. "
+                        "A visual-only shot uses an empty audio field.")
+    if schema.get("title") == "CinematicPrompts":
+        instruction = ("Write one independent natural-language cinematic prompt per shot. Lead with on-screen identity and wardrobe, "
+                       "then setting, action, camera movement, light, start and end states. Never use provider flags, URLs or invented capabilities.")
     context = {"topic": topic, "mode": MODES[mode], "inputs": dependencies}
     if memory:
         context["established_project_memory"] = memory
@@ -162,12 +201,12 @@ def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, source
     )
 
 
-def parse_output(agent_key: str, text: str) -> dict:
+def parse_output(agent_key: str, text: str, cinematic=False) -> dict:
     text = text.strip()
     fence = chr(96) * 3
     if text.startswith(fence) and text.endswith(fence):
         text = text.partition("\n")[2][:-3].strip()
-    return AGENTS[agent_key].output.model_validate_json(text).model_dump()
+    return output_model(agent_key, cinematic).model_validate_json(text).model_dump()
 
 
 def web_sources(topic: str) -> dict:

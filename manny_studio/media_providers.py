@@ -102,14 +102,55 @@ def workspace_file(value: str) -> Path | None:
     return path if path.is_relative_to(WORKSPACE) and path.is_file() else None
 
 
-def command(args, cwd=None, timeout=300):
+_ACTIVE_GUARD = None
+
+
+def set_resource_guard(fn):
+    global _ACTIVE_GUARD
+    _ACTIVE_GUARD = fn
+
+
+def command(args, cwd=None, timeout=300, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            gpu_required=False):
     try:
-        subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, check=True, timeout=timeout, cwd=cwd)
-    except subprocess.TimeoutExpired:
-        raise ProviderError("unavailable", "The local media tool timed out.", 120) from None
-    except (OSError, subprocess.CalledProcessError):
+        proc = subprocess.Popen(
+            args,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=subprocess.DEVNULL,
+            cwd=cwd,
+        )
+    except OSError:
         raise ProviderError("rejected", "The local media tool could not render this asset.") from None
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                proc.kill()
+                proc.wait()
+                raise ProviderError("unavailable", "The local media tool timed out.", 120)
+            try:
+                rc = proc.wait(timeout=min(3.0, remaining))
+                if rc != 0:
+                    raise ProviderError("rejected", "The local media tool could not render this asset.")
+                return
+            except subprocess.TimeoutExpired:
+                if _ACTIVE_GUARD is not None:
+                    error = _ACTIVE_GUARD(gpu_required)
+                    if error:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait()
+                        raise error
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        raise
 
 
 class LocalImage:
@@ -142,7 +183,7 @@ class LocalImage:
             raise ProviderError("unconfigured", "Set a workspace sd-cli executable and SD 1.5 checkpoint.")
         binary, model = paths
         command([str(binary), "-m", str(model), "-p", prompt, "-W", "512", "-H", "320",
-                 "--steps", "16", "-o", str(output)])
+                 "--steps", "16", "-o", str(output)], gpu_required=True)
 
 
 class MotionPreview:

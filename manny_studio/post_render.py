@@ -212,8 +212,11 @@ def assemble_tracks(scenes, scratch):
 def render_export(binary, scenes, music, effect, options, scratch, output):
     frames, subtitle = assemble_tracks(scenes, scratch)
     duration = frames / FPS
+    captions = bool(subtitle) and options.get("subtitles", True)
     args = [binary, "-nostdin", "-y", "-f", "concat", "-safe", "1", "-i", str(scratch / "scenes.txt"),
-            "-i", str(scratch / "narration.wav"), "-f", "srt", "-i", str(scratch / "subtitles.srt")]
+            "-i", str(scratch / "narration.wav")]
+    if captions:
+        args += ["-f", "srt", "-i", str(scratch / "subtitles.srt")]
     speech_chain = "[1:a]aresample=48000,highpass=f=75,acompressor=threshold=0.14:ratio=2.4:attack=10:release=120,loudnorm=I=-16:TP=-1.5:LRA=11"
     if music:
         filters = [f"{speech_chain},asplit=2[speech][speech_sc]"]
@@ -221,7 +224,7 @@ def render_export(binary, scenes, music, effect, options, scratch, output):
         filters = [f"{speech_chain}[speech]"]
     mix = ["[speech]"]
     credits = ["AI-generated source clips: CogVideoX-Flash (noncommercial)"] if options.get("cogvideo_source") else []
-    stream = 3
+    stream = 3 if captions else 2
     if music:
         if isinstance(music, str):
             args += ["-f", "lavfi", "-i", "aevalsrc=0.36*sin(2*PI*110*t)*(0.6+0.4*sin(2*PI*0.3*t))+"
@@ -253,20 +256,24 @@ def render_export(binary, scenes, music, effect, options, scratch, output):
             mix.append(f"[fx{i}]")
             position += length
     filters.append("".join(mix) + f"amix=inputs={len(mix)}:duration=first:normalize=0,alimiter=limit=0.95:latency=1[mix]")
+    fps = options.get("fps", FPS)
+    video = ["-c:v", "copy"] if fps == FPS else ["-vf", f"fps={fps}", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2"]
+    caption_args = ["-map", "2:s:0", "-c:s", "mov_text", "-metadata:s:s:0",
+                    "language=" + ("hin" if options["language"] == "hi" else "eng")] if captions else []
     command(args + ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters),
-                    "-map", "0:v:0", "-map", "[mix]", "-map", "2:s:0", "-c:v", "copy", "-c:a", "aac",
-                    "-c:s", "mov_text", "-metadata:s:s:0", "language=" + ("hin" if options["language"] == "hi" else "eng"),
+                    "-map", "0:v:0", "-map", "[mix]", *video, "-c:a", "aac", *caption_args,
                     "-metadata", "comment=" + " | ".join(credits), "-t", f"{duration:.6f}",
                     "-movflags", "+faststart+use_metadata_tags", str(output)], timeout=max(300, duration / 3))
-    details = {"frames": frames, "credits": credits}
+    details = {"frames": frames, "fps": fps, "credits": credits}
     if options.get("quality_check"):
         span = ["-t", "30"] if duration > 600 else []
         command([binary, "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-i", str(output), *span,
                  "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"])
-        command([binary, "-nostdin", "-y", "-i", str(output), "-map", "0:s:0", str(scratch / "checked.srt")])
-        checked = (scratch / "checked.srt").read_text(encoding="utf-8")
-        if not subtitle or checked.count(" --> ") != subtitle.count(" --> "):
-            raise ValueError("Final subtitle verification failed.")
-        details["quality_check"] = ("Opening audio and video sampled" if span else "Video and audio decoded"
-                                    ) + "; embedded subtitle cue count verified."
-    return details, subtitle
+        details["quality_check"] = "Opening audio and video sampled" if span else "Video and audio decoded"
+        if captions:
+            command([binary, "-nostdin", "-y", "-i", str(output), "-map", "0:s:0", str(scratch / "checked.srt")])
+            checked = (scratch / "checked.srt").read_text(encoding="utf-8")
+            if not subtitle or checked.count(" --> ") != subtitle.count(" --> "):
+                raise ValueError("Final subtitle verification failed.")
+            details["quality_check"] += "; embedded subtitle cue count verified."
+    return details, subtitle if captions else None

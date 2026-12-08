@@ -1,3 +1,4 @@
 fastapi
 uvicorn
 cryptography
+pypdf>=6,<8

@@ -93,6 +93,8 @@ dialog::backdrop{background:#090910cc}
 .definition{display:grid;gap:.55rem;margin:.5rem 0}.definition dt{font-weight:650}.definition dd{margin:0;color:var(--muted)}
 #integrations{display:grid;gap:.65rem}.integration{margin:0}.integration summary{cursor:pointer}
 .studio-content img{max-width:100%}
+.media-shot .prompt-reference{width:min(100%,260px);max-height:180px}
+#creative-wizard fieldset textarea{display:block;margin-top:.2rem}
 .alert-banner{padding:.8rem 1rem;border-radius:10px;border:1px solid #69542c;background:#261f18;color:var(--warn);margin-bottom:1rem}
 .alert-banner.bad{border-color:#6e3140;background:#29181d;color:#ffb4be}
 @media(max-width:850px){.studio-shell{grid-template-columns:160px minmax(0,1fr)}.studio-header{padding:0 1rem}}
