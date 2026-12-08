@@ -89,9 +89,12 @@ class Productions:
         if key == "storyboard" and job["revision"]:
             inputs.update(review=previous["review"], previous_storyboard=previous["storyboard"])
         memory = None
-        if production["memory"] and key in {"master", "design", "continuity"}:
-            memory = json.loads(production["memory"])
-            memory = {name: values[-4:] for name, values in memory.items()}
+        if production["memory"] and key in {"master", "writer", "design", "storyboard", "prompts", "continuity"}:
+            loaded_memory = json.loads(production["memory"])
+            if key in {"writer", "storyboard", "prompts"}:
+                memory = {name: loaded_memory[name][-3:] for name in ("characters", "environments", "canon") if name in loaded_memory}
+            else:
+                memory = {name: values[-4:] for name, values in loaded_memory.items()}
         sources = None
         if key == "research":
             root_id = spec.get("root_id") if production["spec"] else None
@@ -162,7 +165,7 @@ class Productions:
         with self.engine.db() as db:
             db.execute("BEGIN")
             records = {row["id"]: dict(row, stages=[]) for row in db.execute("""
-                SELECT w.id,w.name,w.project_id,p.topic,p.mode,p.outcome,p.web_research,
+                SELECT w.id,w.name,w.project_id,w.created_at,p.topic,p.mode,p.outcome,p.web_research,
                 m.memory FROM productions p JOIN workflows w ON w.id=p.workflow_id
                 LEFT JOIN project_memory m ON m.project_id=w.project_id
                 ORDER BY w.id DESC
@@ -185,3 +188,46 @@ class Productions:
         for record in records.values():
             record["memory"] = json.loads(record["memory"]) if record["memory"] else None
         return list(records.values())
+
+    def rename(self, workflow_id: int, name: str):
+        clean = " ".join(name.split())
+        if not clean:
+            raise ValueError("Enter a production name.")
+        with self.engine.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT project_id FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+            if row is None:
+                raise LookupError("Production not found.")
+            db.execute("UPDATE workflows SET name=? WHERE id=?", (clean[:120], workflow_id))
+            db.execute("UPDATE projects SET name=? WHERE id=?", (clean[:120], row["project_id"]))
+
+    def delete(self, workflow_id: int):
+        import shutil
+        with self.engine.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT project_id FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+            if row is None:
+                raise LookupError("Production not found.")
+            members = tuple(r[0] for r in db.execute(
+                "SELECT workflow_id FROM production_chapters WHERE root_id=?", (workflow_id,)
+            )) or (workflow_id,)
+            slots = ",".join("?" for _ in members)
+            if db.execute(f"SELECT 1 FROM jobs WHERE workflow_id IN ({slots}) AND state='running'", members).fetchone():
+                raise ValueError("Wait for running tasks to finish or cancel them before deleting.")
+            job_ids = tuple(r[0] for r in db.execute(f"SELECT id FROM jobs WHERE workflow_id IN ({slots})", members))
+            if job_ids:
+                jslots = ",".join("?" for _ in job_ids)
+                db.execute(f"DELETE FROM job_dependencies WHERE job_id IN ({jslots}) OR requires IN ({jslots})", (*job_ids, *job_ids))
+                db.execute(f"DELETE FROM remote_media WHERE job_id IN ({jslots})", job_ids)
+                db.execute(f"DELETE FROM post_tasks WHERE job_id IN ({jslots})", job_ids)
+                db.execute(f"DELETE FROM media_tasks WHERE job_id IN ({jslots})", job_ids)
+            db.execute(f"DELETE FROM autonomous_shots WHERE workflow_id IN ({slots})", members)
+            db.execute(f"DELETE FROM production_chapters WHERE root_id=? OR workflow_id IN ({slots})", (workflow_id, *members))
+            db.execute(f"DELETE FROM autonomous_runs WHERE workflow_id IN ({slots})", members)
+            db.execute(f"DELETE FROM jobs WHERE workflow_id IN ({slots})", members)
+            db.execute(f"DELETE FROM productions WHERE workflow_id IN ({slots})", members)
+            db.execute(f"DELETE FROM workflows WHERE id IN ({slots})", members)
+        for wid in members:
+            folder = self.engine.media.root / f"production-{wid:06d}"
+            if folder.is_dir():
+                shutil.rmtree(folder, ignore_errors=True)

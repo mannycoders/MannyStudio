@@ -4,12 +4,17 @@ from cryptography.fernet import Fernet
 
 
 DEFAULT_SETTINGS = {
-    "default_routing": "local_only",
+    "default_routing": "cloud_first",
     "ollama_context": 2048,
     "ollama_output": 512,
     "gemini_output": 1024,
     "production_visuals": "prefer_ai",
     "speech_engine": "prefer_piper",
+    "min_free_ram_mb": 768,
+    "max_gpu_temp_c": 75,
+    "resource_cooldown_seconds": 60,
+    "unload_idle_ollama": 1,
+    "idle_poll_seconds": 10,
 }
 
 
@@ -99,6 +104,12 @@ def initialize_storage(db):
         );
         CREATE TABLE IF NOT EXISTS remote_media (
             job_id INTEGER PRIMARY KEY REFERENCES jobs(id), remote_id TEXT, started_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ai_cache (
+            cache_key TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            response TEXT NOT NULL,
+            created_at REAL NOT NULL
         );
     """)
     db.execute("BEGIN IMMEDIATE")

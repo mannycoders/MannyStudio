@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-  <header class="studio-header"><a class="brand" href="/#overview"><span class="brand-mark" aria-hidden="true">▣</span>MANNY STUDIO</a><span class="system-status" data-offline>Connecting</span></header>
+  <header class="studio-header"><div class="header-left"><button type="button" class="nav-toggle" aria-label="Toggle sidebar" aria-expanded="true">☰</button><a class="brand" href="/#overview"><span class="brand-mark" aria-hidden="true">▣</span>MANNY STUDIO</a></div><span class="system-status" data-offline>Connecting</span></header>
   <div class="studio-shell"><aside class="studio-nav"><nav aria-label="Studio views"></nav></aside>
   <main class="studio-content" id="studio-content">
     <section data-pane="admin"><h1>Studio settings</h1>
@@ -34,10 +34,33 @@
         <button>Save parameters</button>
       </form>
     </details>
+    <section class="panel">
+      <h2>Resource management</h2>
+      <p>Protect this laptop from thermal throttling and memory exhaustion by prioritizing cloud AI and pausing heavy local work when limits are reached.</p>
+      <form id="resource-settings" class="admin-grid">
+        <label>Minimum free RAM (MB)
+          <small class="muted">Pause local AI or FFmpeg jobs when available system RAM drops below this threshold.</small>
+          <input id="min_free_ram_mb" type="number" min="128" max="16384" required>
+        </label>
+        <label>Maximum GPU temperature (°C)
+          <small class="muted">Trigger a manual thermal safety lock if GPU temperature reaches this limit.</small>
+          <input id="max_gpu_temp_c" type="number" min="50" max="90" required>
+        </label>
+        <label>Memory cooldown (seconds)
+          <small class="muted">Wait time before retrying a job paused due to low available RAM.</small>
+          <input id="resource_cooldown_seconds" type="number" min="10" max="600" required>
+        </label>
+        <label>Background queue check interval (seconds)
+          <small class="muted">How often the worker checks the database when idle (higher saves CPU).</small>
+          <input id="idle_poll_seconds" type="number" min="2" max="30" required>
+        </label>
+        <label><input id="unload_idle_ollama" type="checkbox"> Unload idle Ollama model from RAM/VRAM automatically</label>
+        <button>Save resource settings</button>
+      </form>
+    </section>
     <section>
       <h2>Providers and credentials</h2>
-      <p>Piper runs on CPU with workspace voice models. eSpeak NG remains available. FFmpeg handles previews and exports.</p>
-      <p>Placeholders are planning records. Saving one does not connect, install, or activate an integration. Keep API keys out of these fields.</p>
+      <p>Gemini is the primary cloud intelligence provider, with Ollama as an on-demand local fallback. Cloudflare generates images, Google Flow handles manual video clips, Piper/eSpeak handle speech, and FFmpeg handles previews and exports.</p>
       <button type="button" id="check">Check connections</button>
       <div class="admin-grid">
       <form id="gemini">
@@ -76,40 +99,15 @@
           <button type="button" id="clear-media-token">Remove Cloudflare token</button>
         </fieldset>
       </form>
-      <form id="video-settings">
-        <fieldset>
-          <legend>Free CogVideoX-Flash video</legend>
-          <p>Sign in directly and create a key if the domestic BigModel service supports your account. Keep the account unfunded.
-            <a href="https://bigmodel.cn/usercenter/proj-mgmt/apikeys" target="_blank" rel="noopener">BigModel API keys</a></p>
-          <p id="video-token-status"></p>
-          <label>BigModel API key <input id="video-key" type="password" maxlength="500" autocomplete="new-password"></label>
-          <label><input id="video-free" type="checkbox"> I use an unfunded BigModel account for personal noncommercial research and learning.</label>
-          <button>Save video key</button>
-          <button type="button" id="check-cogvideo">Check advertised free price</button>
-          <button type="button" id="clear-video-key">Remove video key</button>
-        </fieldset>
-      </form>
+      <article class="panel">
+        <h3>Video generation</h3>
+        <p><strong>Google Flow:</strong> Active manual video handoff route for cinematic clips.</p>
+        <p class="muted"><strong>BigModel (CogVideoX-Flash):</strong> Disabled because Indian registration is unavailable. Historical clips remain playable.</p>
+      </article>
       </div>
       <details class="panel"><summary>Provider usage and planning</summary><div id="integrations"></div></details>
     </section>
-    <p id="notice" role="status"></p>
-    </section>
-    <section data-pane="health">
-      <h1>System health</h1>
-      <h2>Service status</h2>
-      <button type="button" id="refresh-health">Refresh system health</button>
-      <p id="health-notice" role="status">Loading system health…</p>
-      <ul id="system-stats"></ul>
-      <section class="panel" aria-labelledby="health-tools-title">
-        <h2 id="health-tools-title">AI and production tools</h2>
-        <button type="button" id="check-health-tools">Check tool connections</button>
-        <p id="health-tools-notice" role="status">Loading tool status…</p>
-        <div id="health-tools" class="media-grid"></div>
-      </section>
-      <h3>Recent incidents</h3>
-      <ul id="system-events"></ul>
-    </section>
-    <section data-pane="admin">
+    <section>
       <h2>Projects and workflows</h2>
       <form id="project">
         <label>Project name <input id="project-name" maxlength="120" required></label>
@@ -130,6 +128,33 @@
       </form>
       <button id="refresh" type="button">Refresh workflow status</button>
       <div id="projects"></div>
+    </section>
+    <p id="notice" role="status"></p>
+    </section>
+    <section data-pane="health">
+      <h1>System health</h1>
+      <div class="toolbar">
+        <button type="button" id="refresh-health">Refresh system health</button>
+        <button type="button" id="unload-ollama">Unload Ollama model</button>
+        <button type="button" id="ack-thermal" hidden>Acknowledge thermal lock</button>
+      </div>
+      <div id="thermal-banner" class="alert-banner bad" hidden></div>
+      <p id="health-notice" role="status">Loading system health…</p>
+      <div id="resource-metrics" class="metrics"></div>
+      <section class="panel">
+        <h2>Service &amp; safety limits</h2>
+        <ul id="system-stats"></ul>
+        <h3>Resource-paused jobs</h3>
+        <ul id="resource-paused-jobs"></ul>
+      </section>
+      <section class="panel" aria-labelledby="health-tools-title">
+        <h2 id="health-tools-title">AI and production tools</h2>
+        <button type="button" id="check-health-tools">Check tool connections</button>
+        <p id="health-tools-notice" role="status">Loading tool status…</p>
+        <div id="health-tools" class="media-grid"></div>
+      </section>
+      <h3>Recent incidents</h3>
+      <ul id="system-events"></ul>
     </section>
   </main></div>
   <script src="/studio/studio.js"></script>
@@ -224,7 +249,39 @@
     }
 
     async function updateHealth() {
-      const health = await api('admin/health');
+      const [health, resInfo, productions] = await Promise.all([
+        api('admin/health'),
+        api('admin/resources'),
+        api('productions'),
+      ]);
+      const res = resInfo.resources || health.resources || {};
+      const limits = resInfo.limits || {};
+      const banner = el('thermal-banner');
+      const ackBtn = el('ack-thermal');
+      if (res.thermal_lock) {
+        banner.hidden = false;
+        banner.textContent = 'Thermal Safety Lock Active: ' + (res.thermal_reason || 'GPU temperature exceeded limit.');
+        ackBtn.hidden = false;
+      } else {
+        banner.hidden = true;
+        ackBtn.hidden = true;
+      }
+      const metricCards = [
+        ['RAM', res.ram_free_mb != null ? `${res.ram_free_mb} / ${res.ram_total_mb} MB free (${res.ram_load_pct}%)` : 'Unavailable'],
+        ['Virtual Commit', res.commit_free_mb != null ? `${res.commit_free_mb} MB free` : 'Unavailable'],
+        ['GPU Temp', res.gpu_temp_c != null ? `${res.gpu_temp_c} °C (limit ${limits.max_gpu_temp_c ?? 75} °C)` : 'No NVIDIA GPU'],
+        ['GPU VRAM', res.gpu_vram_total_mb != null ? `${res.gpu_vram_used_mb} / ${res.gpu_vram_total_mb} MB` : 'Unavailable'],
+        ['Thermal Lock', res.thermal_lock ? 'ACTIVE' : 'Clear'],
+        ['Queue Active', `${health.queue?.running || 0} running · ${health.queue?.paused || 0} paused`],
+      ];
+      el('resource-metrics').replaceChildren(...metricCards.map(([label, val]) => {
+        const card = node('article', '');
+        card.className = 'metric';
+        const strong = node('strong', val);
+        if (label === 'Thermal Lock' && res.thermal_lock) strong.className = 'bad';
+        card.append(strong, node('span', label));
+        return card;
+      }));
       const components = Object.entries(health.components).map(([name, value]) => name + ' · ' + value);
       const queue = Object.entries(health.queue).map(([state, count]) => state + ': ' + count);
       el('system-stats').replaceChildren(...[
@@ -232,11 +289,20 @@
         'Logical CPUs: ' + (health.logical_cpus ?? 'unknown'),
         'Workspace disk free: ' + (health.disk_free_bytes / (1024 ** 3)).toFixed(1) + ' GiB',
         'Queue: ' + (queue.join(' · ') || 'empty'),
+        `Safety limits: Min Free RAM ${limits.min_free_ram_mb ?? 768} MB · Max GPU ${limits.max_gpu_temp_c ?? 75} °C · Cooldown ${limits.resource_cooldown_seconds ?? 60}s · Unload Ollama ${limits.unload_idle_ollama ? 'On' : 'Off'}`,
       ].map(line => node('li', line)));
+      const pausedTasks = productions.flatMap(run =>
+        [...run.stages, ...run.assets].filter(t => t.state === 'paused' && /RAM|GPU|thermal|cooldown/i.test(t.message || ''))
+          .map(t => `${run.name} · ${t.label || t.kind}: ${t.message}`)
+      );
+      el('resource-paused-jobs').replaceChildren(...(pausedTasks.length
+        ? pausedTasks.map(line => node('li', line))
+        : [node('li', 'No resource-paused jobs.')]));
       el('system-events').replaceChildren(...(health.events.length ? health.events.map(event => node('li',
         new Date(event.created_at.replace(' ', 'T') + 'Z').toLocaleString() + ' · ' +
         event.severity + ' · ' + event.area + (event.job_id ? ' · Job #' + event.job_id : '') +
         '\n' + event.reason)) : [node('li', 'No incidents recorded.')]));
+      studioHealth(true, res.thermal_lock ? 'Thermal lock active' : (res.gpu_temp_c != null ? `Online · GPU ${res.gpu_temp_c}°C` : 'System online'));
     }
 
     async function refreshHealth() {
@@ -292,7 +358,12 @@
 
     async function loadSettings() {
       const data = await api('admin/settings');
-      for (const [name, value] of Object.entries(data.settings)) el(name).value = value;
+      for (const [name, value] of Object.entries(data.settings)) {
+        const input = el(name);
+        if (!input) continue;
+        if (input.type === 'checkbox') input.checked = Boolean(value);
+        else input.value = value;
+      }
       showGemini(data.gemini);
     }
 
@@ -303,7 +374,6 @@
       el('sd-fallback').checked = Boolean(settings.local_fallback);
       el('media-token-status').textContent = settings.has_cloud_token
         ? 'Encrypted Cloudflare token stored.' : 'No Cloudflare token stored.';
-      el('video-token-status').textContent = settings.has_video_key ? 'Encrypted BigModel key stored.' : 'No BigModel key stored.';
     }
 
     async function saveMediaSettings(clear) {
@@ -361,12 +431,28 @@
       });
     }
 
-    action('parameters', 'submit', async () => {
-      const settings = {default_routing: el('default_routing').value, production_visuals: el('production_visuals').value,
-        speech_engine: el('speech_engine').value};
+    function collectSystemSettings() {
+      const settings = {
+        default_routing: el('default_routing').value,
+        production_visuals: el('production_visuals').value,
+        speech_engine: el('speech_engine').value,
+        min_free_ram_mb: el('min_free_ram_mb').valueAsNumber,
+        max_gpu_temp_c: el('max_gpu_temp_c').valueAsNumber,
+        resource_cooldown_seconds: el('resource_cooldown_seconds').valueAsNumber,
+        idle_poll_seconds: el('idle_poll_seconds').valueAsNumber,
+        unload_idle_ollama: el('unload_idle_ollama').checked ? 1 : 0,
+      };
       for (const name of tokenSettings) settings[name] = el(name).valueAsNumber;
-      await api('admin/settings', 'PUT', settings);
+      return settings;
+    }
+
+    action('parameters', 'submit', async () => {
+      await api('admin/settings', 'PUT', collectSystemSettings());
       return 'Parameters saved.';
+    });
+    action('resource-settings', 'submit', async () => {
+      await api('admin/settings', 'PUT', collectSystemSettings());
+      return 'Resource management settings saved.';
     });
     action('gemini', 'submit', async () => {
       showGemini(await api('admin/gemini', 'PUT', {
@@ -388,18 +474,7 @@
     action('media-settings', 'submit', () => saveMediaSettings(false));
     action('clear-media-token', 'click', () =>
       window.confirm('Remove the stored Cloudflare token?') ? saveMediaSettings(true) : '');
-    async function saveVideo(clear) {
-      const status = await api('admin/video', 'PUT', {
-        key: clear ? '' : el('video-key').value, clear, free_confirmed: el('video-free').checked,
-      });
-      el('video-key').value = '';
-      el('video-token-status').textContent = status.has_video_key ? 'Encrypted BigModel key stored.' : 'No BigModel key stored.';
-      return clear ? 'Video key removed.' : 'Video key saved.';
-    }
-    action('video-settings', 'submit', () => saveVideo(false));
-    action('clear-video-key', 'click', () =>
-      window.confirm('Remove the stored BigModel key?') ? saveVideo(true) : '');
-    for (const name of ['gemini', 'cloudflare', 'cogvideo']) {
+    for (const name of ['gemini', 'cloudflare']) {
       action('check-' + name, 'click', async () => {
         const result = await api('admin/providers/' + name + '/check', 'POST');
         await loadIntegrations();
@@ -442,6 +517,32 @@
       try { await Promise.all([refreshHealth(), refreshToolHealth()]); }
       finally { button.disabled = false; }
     });
+    el('unload-ollama').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api('admin/resources/unload-ollama', 'POST');
+        el('health-notice').textContent = 'Ollama model unloaded from memory.';
+        await refreshHealth();
+      } catch (error) {
+        el('health-notice').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    el('ack-thermal').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api('admin/resources/acknowledge', 'POST');
+        el('health-notice').textContent = 'Thermal safety lock cleared.';
+        await refreshHealth();
+      } catch (error) {
+        el('health-notice').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
     el('check-health-tools').addEventListener('click', async event => {
       const button = event.currentTarget;
       const notice = el('health-tools-notice');
@@ -460,14 +561,19 @@
       api('admin/media').then(showMediaSettings)])
       .catch(error => { el('notice').textContent = error.message; });
     refreshHealth();
+    function refreshVisibleHealth() {
+      if (!el('system-stats').closest('[data-pane]').hidden) {
+        return refreshHealth();
+      }
+    }
     function refreshVisibleTools() {
       if (!el('health-tools').closest('[data-pane]').hidden && !el('check-health-tools').disabled) {
         return refreshToolHealth();
       }
     }
     refreshVisibleTools();
-    addEventListener('hashchange', refreshVisibleTools);
-    studioPoll(() => Promise.all([refreshHealth(), refreshVisibleTools()]), 5000);
+    addEventListener('hashchange', () => { refreshVisibleHealth(); refreshVisibleTools(); });
+    studioPoll(() => Promise.all([refreshVisibleHealth(), refreshVisibleTools()]), 12000);
   </script>
 </body>
 </html>

@@ -113,23 +113,40 @@ class Ollama(Provider):
     base = "http://127.0.0.1:11434/api"
 
     def __init__(self, settings=None):
-        self.settings = settings or (lambda: {"ollama_context": 2048, "ollama_output": 512})
+        self.settings = settings or (lambda: {"ollama_context": 2048, "ollama_output": 512, "unload_idle_ollama": 1})
+        self._checked_at = 0.0
 
-    def check(self) -> None:
+    def check(self, *, force: bool = False) -> None:
+        now = time.time()
+        if not force and (now - self._checked_at) < 60:
+            return
         models = request_json(f"{self.base}/tags").get("models", [])
         if not any(model.get("name") == self.model for model in models):
+            self._checked_at = 0.0
             raise ProviderError("unavailable", f"Pull {self.model} into Ollama first.")
+        self._checked_at = now
+
+    def unload(self) -> None:
+        try:
+            request_json(f"{self.base}/generate", {"model": self.model, "keep_alive": 0, "stream": False}, timeout=2)
+        except ProviderError:
+            pass
 
     def generate(self, prompt: str, *, schema=None) -> str:
         settings = self.settings()
+        keep_alive = "30s" if settings.get("unload_idle_ollama", 1) else "5m"
         payload = {
-            "model": self.model, "prompt": prompt, "stream": False,
+            "model": self.model, "prompt": prompt, "stream": False, "keep_alive": keep_alive,
             "options": {"num_ctx": settings["ollama_context"], "num_predict": settings["ollama_output"]},
         }
         if schema:
             payload["format"] = schema
             payload["options"]["temperature"] = 0.25
-        result = request_json(f"{self.base}/generate", payload, timeout=240 if schema else 120).get("response", "")
+        try:
+            result = request_json(f"{self.base}/generate", payload, timeout=240 if schema else 120).get("response", "")
+        except ProviderError:
+            self._checked_at = 0.0
+            raise
         if not result.strip():
             raise ProviderError("rejected", "Ollama returned no text.")
         return result
@@ -143,6 +160,8 @@ class Gemini(Provider):
     def __init__(self, credential=None, settings=None):
         self.credential = credential or (lambda: os.environ.get("MANNY_GEMINI_FREE_API_KEY", "").strip())
         self.settings = settings or (lambda: {"gemini_output": 1024})
+        self._checked_at = 0.0
+        self._checked_key = ""
 
     @property
     def configured(self):
@@ -154,19 +173,31 @@ class Gemini(Provider):
             raise ProviderError("unconfigured", "Configure an unbilled AI Studio project in Admin.")
         return {"x-goog-api-key": key}
 
-    def check(self) -> None:
-        result = request_json(self.url, headers=self._headers())
+    def check(self, *, force: bool = False) -> None:
+        headers = self._headers()
+        key = headers["x-goog-api-key"]
+        now = time.time()
+        if not force and key == self._checked_key and (now - self._checked_at) < 120:
+            return
+        result = request_json(self.url, headers=headers)
         if "generateContent" not in result.get("supportedGenerationMethods", []):
+            self._checked_at = 0.0
             raise ProviderError("unavailable", "Gemini model does not advertise text generation.", 300)
+        self._checked_key = key
+        self._checked_at = now
 
     def generate(self, prompt: str, *, schema=None) -> str:
         config = {"maxOutputTokens": self.settings()["gemini_output"]}
         if schema:
             config.update(responseMimeType="application/json", temperature=0.3)
-        result = request_json(f"{self.url}:generateContent", {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": config,
-        }, headers=self._headers(), timeout=60)
+        try:
+            result = request_json(f"{self.url}:generateContent", {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": config,
+            }, headers=self._headers(), timeout=60)
+        except ProviderError:
+            self._checked_at = 0.0
+            raise
         candidates = result.get("candidates", [])
         parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
         output = "".join(part.get("text", "") for part in parts if not part.get("thought"))

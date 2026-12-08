@@ -1,7 +1,9 @@
 import base64
+import hashlib
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -26,36 +28,47 @@ class CloudflareImage:
     def __init__(self, settings, token):
         self.settings = settings
         self.token = token
+        self._verified_sig = ""
+        self._verified_at = 0.0
 
     @property
     def configured(self):
         return bool(self.settings()["cloud_account"] and self.token())
 
-    def session(self):
+    def session(self, *, force: bool = False):
         account = self.settings()["cloud_account"]
         token = self.token()
         if not re.fullmatch(r"[a-fA-F0-9]{32}", account) or not token:
             raise ProviderError("unconfigured", "Configure a Workers Free account in Admin.")
         url = f"https://api.cloudflare.com/client/v4/accounts/{account}"
         headers = {"Authorization": f"Bearer {token}"}
+        sig = hashlib.sha256(f"{account}:{token}".encode()).hexdigest()
+        now = time.time()
+        if not force and sig == self._verified_sig and (now - self._verified_at) < 300:
+            return url, headers
         try:
             subscriptions = request_json(f"{url}/subscriptions", headers=headers, timeout=12)
         except ProviderError as error:
+            self._verified_at = 0.0
             raise ProviderError(error.state, "Could not verify Cloudflare billing. Check Billing Read access.",
                                 error.retry_after) from None
         rows = subscriptions.get("result")
         if subscriptions.get("success") is not True or not isinstance(rows, list):
+            self._verified_at = 0.0
             raise ProviderError("unavailable", "Cloudflare billing verification returned no usable subscription list.", 300)
         for row in rows:
             plan = row.get("rate_plan") or {}
             key = str(plan.get("id", "")).upper()
             price = row.get("price")
             if not key or price != 0 or any(word in key for word in ("PAID", "ENTERPRISE", "_ENT", "PREPAID")):
+                self._verified_at = 0.0
                 raise ProviderError("access", "Cloudflare account is not verified as free-only.", 300)
+        self._verified_sig = sig
+        self._verified_at = now
         return url, headers
 
     def check(self):
-        self.session()
+        self.session(force=True)
 
     def render(self, prompt, output, references, source, *, layout="horizontal"):
         url, headers = self.session()

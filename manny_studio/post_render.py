@@ -133,7 +133,7 @@ def render_segment(binary, source, speech, options, timing, output):
         filters += f",fade=t=in:d={fade},fade=t=out:st={seconds-fade:.6f}:d={fade}"
     command([binary, "-nostdin", "-y", "-filter_threads", "2", "-protocol_whitelist", "file",
              "-i", str(source.path), "-i", str(speech.path), "-map", "0:v:0", "-map", "1:a:0", "-vf", filters,
-             "-af", "apad", "-t", f"{seconds:.6f}", "-c:v", "libx264", "-preset", "veryfast",
+             "-af", "apad", "-t", f"{seconds:.6f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
              "-threads", "2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
              "-map_metadata", "0", "-movflags", "+faststart+use_metadata_tags", str(output)])
     return {"frames": frames}
@@ -214,7 +214,11 @@ def render_export(binary, scenes, music, effect, options, scratch, output):
     duration = frames / FPS
     args = [binary, "-nostdin", "-y", "-f", "concat", "-safe", "1", "-i", str(scratch / "scenes.txt"),
             "-i", str(scratch / "narration.wav"), "-f", "srt", "-i", str(scratch / "subtitles.srt")]
-    filters = ["[1:a]aresample=48000,highpass=f=65,acompressor=threshold=0.16:ratio=2.2[speech]"]
+    speech_chain = "[1:a]aresample=48000,highpass=f=75,acompressor=threshold=0.14:ratio=2.4:attack=10:release=120,loudnorm=I=-16:TP=-1.5:LRA=11"
+    if music:
+        filters = [f"{speech_chain},asplit=2[speech][speech_sc]"]
+    else:
+        filters = [f"{speech_chain}[speech]"]
     mix = ["[speech]"]
     credits = ["AI-generated source clips: CogVideoX-Flash (noncommercial)"] if options.get("cogvideo_source") else []
     stream = 3
@@ -226,8 +230,9 @@ def render_export(binary, scenes, music, effect, options, scratch, output):
         else:
             args += ["-stream_loop", "-1", "-protocol_whitelist", "file", "-i", str(music.path)]
             credits.append(music.label)
-        filters.append(f"[{stream}:a]aresample=48000,volume=0.10,atrim=duration={duration:.6f},"
-                       f"afade=t=out:st={max(0,duration-0.5):.6f}:d=0.5[bed]")
+        filters.append(f"[{stream}:a]aresample=48000,volume=0.14,atrim=duration={duration:.6f},"
+                       f"afade=t=out:st={max(0,duration-0.5):.6f}:d=0.5[bed_raw]")
+        filters.append("[bed_raw][speech_sc]sidechaincompress=threshold=0.04:ratio=4:attack=25:release=250[bed]")
         mix.append("[bed]")
         stream += 1
     if effect:

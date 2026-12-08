@@ -218,14 +218,21 @@ class Media:
         return self.as_input(row)
 
     def list(self, db, workflow_id, project_id):
-        return [dict(row) for row in db.execute("""
+        rows = [dict(row) for row in db.execute("""
             SELECT j.id,j.workflow_id,j.prompt,j.routing,j.state,j.provider,j.message,j.ready_at,
-                   m.shot,m.kind,m.label,m.source_id,m.reference_ids,m.mime,p.details,p.options,p.subtitle
+                   m.shot,m.kind,m.label,m.source_id,m.reference_ids,m.mime,m.filename,p.details,p.options,p.subtitle
             FROM media_tasks m JOIN jobs j ON j.id=m.job_id JOIN workflows w ON w.id=j.workflow_id
             LEFT JOIN post_tasks p ON p.job_id=j.id
             WHERE j.workflow_id=? OR (m.kind IN ('reference','music','effect') AND j.state='completed' AND w.project_id=?)
             ORDER BY j.id DESC
         """, (workflow_id, project_id))]
+        for row in rows:
+            filename = row.pop("filename", None)
+            if row["kind"] == "export" and row["state"] == "completed" and filename:
+                path = (self.root / filename).resolve()
+                if path.is_relative_to(self.root.resolve()) and path.is_file():
+                    row["file_size"] = path.stat().st_size
+        return rows
 
     def save(self, job_id, source: Path, lease_id=None, provider="manual import", details=None, subtitle=None):
         expected_state = "running" if lease_id else "awaiting_input"
@@ -305,6 +312,10 @@ class Media:
         if status["retry_at"] > time.time():
             self.engine.finish(job, "paused", ready_at=status["retry_at"], message=status["message"])
             return
+        if route in {"sd_cli", "ffmpeg", "story_card"}:
+            ok, reason = self.engine.check_local_resources(job)
+            if not ok:
+                return
         adapter = self.providers[route]
         prompt = job["prompt"]
         if job["routing"] == "auto_production":
@@ -352,51 +363,11 @@ class Media:
             self.engine.record(route, None)
 
     def execute_video(self, job, source):
-        provider = self.providers["cogvideo"]
-        with self.engine.db() as db:
-            remote = db.execute("SELECT remote_id FROM remote_media WHERE job_id=?", (job["id"],)).fetchone()
-        try:
-            if remote is None:
-                provider.check()
-                quota = next(row for row in self.engine.status() if row["name"] == provider.name)
-                if quota["retry_at"] > time.time():
-                    self.engine.finish(job, "paused", name=provider.name, ready_at=quota["retry_at"], message=quota["message"])
-                    return
-                if source and (source.mime not in {"image/png", "image/jpeg"} or source.path.stat().st_size > 5_000_000):
-                    raise ProviderError("rejected", "Start frames must be PNG or JPEG under 5 MB.")
-                with self.engine.db() as db:
-                    db.execute("INSERT INTO remote_media VALUES (?,NULL,?)", (job["id"], time.time()))
-                try:
-                    self.engine.count_attempt(provider.name)
-                    task_id = provider.submit(job["prompt"], f"manny-studio-{job['id']}", source)
-                except ProviderError as error:
-                    if error.state in {"quota", "access"}:
-                        with self.engine.db() as db:
-                            db.execute("DELETE FROM remote_media WHERE job_id=?", (job["id"],))
-                        raise
-                    raise ProviderError("rejected", "Video submission could not be confirmed. Check the provider or import a clip.") from None
-                with self.engine.db() as db:
-                    db.execute("UPDATE remote_media SET remote_id=? WHERE job_id=?", (task_id, job["id"]))
-            elif not remote["remote_id"]:
-                raise ProviderError("rejected", "Previous video submission is unconfirmed. Check the provider or import a clip.")
-            else:
-                self.root.mkdir(parents=True, exist_ok=True)
-                with TemporaryDirectory(dir=self.root) as directory:
-                    output = Path(directory) / "clip.mp4"
-                    if provider.poll(remote["remote_id"], output):
-                        self.save(job["id"], output, job["lease_id"], provider.name)
-                        self.engine.record(provider.name, None)
-                        return
-        except ProviderError as error:
-            self.engine.record(provider.name, error, job["id"])
-            if error.state in {"unconfigured", "rejected", "access"}:
-                self.engine.finish(job, "awaiting_input", name=provider.name, message=str(error))
-            else:
-                self.engine.finish(job, "paused", ready_at=time.time() + error.retry_after,
-                                   name=provider.name, message=str(error))
-            return
-        except ValueError as error:
-            self.engine.finish(job, "awaiting_input", name=provider.name, message="Provider clip did not pass file validation.")
-            return
-        self.engine.finish(job, "paused", ready_at=time.time() + 20, name=provider.name,
-                           message="Waiting for the free video provider to render the clip.")
+        # BigModel CogVideoX-Flash is disabled because Indian registration is unavailable.
+        # Preserve Google Flow manual handoff for all video generation requests.
+        self.engine.finish(
+            job,
+            "awaiting_input",
+            name="google_flow",
+            message="BigModel is disabled (India registration unavailable). Generate this clip in Google Flow and import it.",
+        )

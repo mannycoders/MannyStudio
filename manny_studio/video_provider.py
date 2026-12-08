@@ -89,23 +89,13 @@ class FreeVideo:
 
     @property
     def configured(self):
-        return bool(self.token())
+        return False
 
     def headers(self):
-        key = self.token()
-        if not key:
-            raise ProviderError("unconfigured", "Configure a dedicated BigModel Free API key in Admin.")
-        return {"Authorization": f"Bearer {key}"}
+        raise ProviderError("unconfigured", "BigModel CogVideoX-Flash is disabled (India registration unavailable). Use Google Flow manual handoff.")
 
     def check(self):
-        self.headers()
-        try:
-            with HTTP.open(PRICING, timeout=10) as response:
-                free = confirms_free(response.read(3_000_000).decode("utf-8"))
-        except (OSError, UnicodeError):
-            free = False
-        if not free:
-            raise ProviderError("unavailable", "Could not verify that CogVideoX-Flash is currently free.", 600)
+        raise ProviderError("unconfigured", "BigModel CogVideoX-Flash is disabled (India registration unavailable). Use Google Flow manual handoff.")
 
     def submit(self, prompt, request_id, source=None):
         payload = {"model": MODEL, "prompt": video_prompt(prompt, source is not None), "request_id": request_id}

@@ -170,9 +170,8 @@ class Automation:
             if run is None:
                 raise LookupError("This production does not use autonomous scheduling.")
             old = run["control"]
-            if old == "cancelled" or (run["export_id"] and db.execute(
-                "SELECT state FROM jobs WHERE id=?", (run["export_id"],)
-            ).fetchone()["state"] == "completed"):
+            export_row = db.execute("SELECT state FROM jobs WHERE id=?", (run["export_id"],)).fetchone() if run["export_id"] else None
+            if old == "cancelled" or (export_row and export_row["state"] == "completed"):
                 raise ValueError("This production is already finished.")
             if action == "approve":
                 outcome = db.execute("SELECT outcome FROM productions WHERE workflow_id=?", (workflow,)).fetchone()
@@ -267,7 +266,13 @@ class Automation:
             SELECT j.id,j.workflow_id,j.state,j.agent,j.message,j.ready_at,m.kind,m.shot,m.filename
             FROM jobs j LEFT JOIN media_tasks m ON m.job_id=j.id WHERE j.workflow_id IN ({slots}) ORDER BY j.id
         """, members).fetchall()
-        export = next((row for row in rows if row["id"] == run["export_id"]), None)
+        planned = {run["export_id"]}
+        for row in db.execute(f"""
+            SELECT image_id,speech_id,segment_id FROM autonomous_shots WHERE workflow_id IN ({slots})
+        """, members):
+            planned.update(row)
+        relevant = [row for row in rows if row["agent"] or row["id"] in planned]
+        export = next((row for row in relevant if row["id"] == run["export_id"]), None)
         state = run["control"]
         required = []
         if state == "active":
@@ -279,24 +284,24 @@ class Automation:
             elif any(row["outcome"] == "needs_review" for row in group):
                 state = "awaiting_input"
                 required.append("A chapter needs storyboard approval. Open the indicated chapter.")
-            elif run["problem"] or any(row["problem"] for row in group) or any(row["state"] in {"failed", "blocked"} for row in rows):
+            elif run["problem"] or any(row["problem"] for row in group) or any(row["state"] in {"failed", "blocked"} for row in relevant):
                 state = "failed"
                 required.append(run["problem"] or next((row["problem"] for row in group if row["problem"]), "")
                                 or "Check the failed task and retry after resolving the issue.")
-            elif any(row["state"] == "running" for row in rows):
+            elif any(row["state"] == "running" for row in relevant):
                 state = "running"
-            elif any(row["state"] == "awaiting_input" for row in rows):
+            elif any(row["state"] == "awaiting_input" for row in relevant):
                 state = "awaiting_input"
-            elif any(row["state"] == "paused" for row in rows):
+            elif any(row["state"] == "paused" for row in relevant):
                 state = "waiting"
-            elif spec.get("root_id") and rows and all(row["state"] == "completed" for row in rows):
+            elif spec.get("root_id") and relevant and all(row["state"] == "completed" for row in relevant):
                 state = "chapter_ready"
             else:
                 state = "queued"
         required.extend(
             f"Shot {row['shot']}: import the required {row['kind']}." if row["kind"]
             else "Paste the response for the manual agent handoff."
-            for row in rows if row["state"] == "awaiting_input"
+            for row in relevant if row["state"] == "awaiting_input"
         )
         boards = {}
         for row in db.execute(f"""
@@ -308,13 +313,6 @@ class Automation:
         template = round(sum(boards.values()) / len(boards)) if boards else 4
         estimate = len(boards) < chapter_count
         shots = sum(boards.values()) + (chapter_count - len(boards)) * template
-        planned = set()
-        for row in db.execute(f"""
-            SELECT image_id,speech_id,segment_id FROM autonomous_shots WHERE workflow_id IN ({slots})
-        """, members):
-            planned.update(row)
-        planned.add(run["export_id"])
-        relevant = [row for row in rows if row["agent"] or row["id"] in planned]
         expected = (sum(bool(row["agent"]) for row in rows) + (chapter_count - len(members)) * len(AGENTS)
                     + shots * 3 + int(not spec.get("root_id")))
         activity = next((row for row in relevant if row["state"] == "running"), None)

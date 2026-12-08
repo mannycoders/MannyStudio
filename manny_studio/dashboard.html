@@ -7,130 +7,142 @@
   <link rel="stylesheet" href="/studio/studio.css">
 </head>
 <body>
-  <header class="studio-header"><a class="brand" href="/#overview"><span class="brand-mark" aria-hidden="true">▣</span>MANNY STUDIO</a><span class="system-status" data-offline>Connecting</span></header>
-  <div class="studio-shell"><aside class="studio-nav"><nav aria-label="Studio views"></nav></aside>
-  <main class="studio-content" id="studio-content">
-    <section data-pane="overview">
-      <p class="eyebrow">Studio workspace</p><h1>Your creative workspace</h1>
-      <div class="create-banner"><div><h2>Create a production</h2><p>Shorts, series and movies</p></div>
-        <button class="primary" type="button" data-create>Create production</button></div>
-      <div class="metrics" id="studio-metrics"></div>
-      <h2>Recent productions</h2><div class="overview-list" id="studio-recent"><p>Loading productions…</p></div>
-      <section class="panel"><h2>Provider availability</h2><div id="studio-provider-summary"></div></section>
-    </section>
-    <section data-pane="productions">
-      <header class="section-head"><h1>Productions</h1><button class="primary" type="button" data-create>Create production</button></header>
-      <div class="toolbar"><input id="production-search" type="search" placeholder="Search productions" aria-label="Search productions">
-        <select id="production-filter" aria-label="Filter productions"><option value="">All statuses</option><option value="active">In progress</option><option value="waiting">Needs attention</option><option value="completed">Completed</option></select></div>
-      <div id="productions"><p>Loading productions?</p></div>
-    </section>
-    <section data-pane="assets"><h1>Assets</h1><div id="gallery-assets" class="media-grid"></div></section>
-    <section data-pane="exports"><h1>Exports</h1><div id="gallery-exports" class="media-grid"></div></section>
-    <dialog id="production-dialog"><header class="section-head"><h2>Create a production</h2><button type="button" id="close-create">Close</button></header>
-      <form id="production-form">
-        <label for="production-project">Project</label>
-        <select id="production-project"><option value="">Create a new project</option></select>
-        <label for="production-name">Project or workflow name (optional)</label>
-        <input id="production-name" maxlength="120">
-        <label for="production-topic">Topic or creative brief</label>
-        <textarea id="production-topic" rows="3" maxlength="400" required></textarea>
-        <label for="production-mode">Production mode</label>
-        <select id="production-mode">
-          <option value="short">Short video</option>
-          <option value="series">Animated series episode</option>
-          <option value="movie">Movie sequence</option>
-        </select>
-        <label for="production-duration">Duration in seconds</label>
-        <input id="production-duration" type="number" min="15" max="10800" value="30" required>
-        <label for="production-language">Narration language</label>
-        <select id="production-language"><option value="en">English</option><option value="hi">Hindi</option></select>
-        <label for="production-layout">Aspect ratio</label>
-        <select id="production-layout">
-          <option value="horizontal">Horizontal · 16:9</option>
-          <option value="vertical">Vertical · 9:16</option>
-          <option value="square">Square · 1:1</option>
-        </select>
-        <label for="production-style">Visual style</label>
-        <input id="production-style" value="Cinematic" maxlength="80" required>
-        <label for="production-visuals">Visual output</label>
-        <select id="production-visuals">
-          <option value="cinematic">Cinematic AI video clips</option>
-          <option value="ai_stills">AI still images with camera motion</option>
-          <option value="story_cards">Illustrated story-card animatic</option>
-        </select>
-        <label><input id="production-research" type="checkbox" checked> Search public catalogs with this topic</label>
-        <details>
-          <summary>Advanced options</summary>
-          <label for="production-size">Final export quality</label>
-          <select id="production-size"><option value="720">720p</option><option value="1080">1080p</option></select>
-          <label><input id="production-full" type="checkbox" checked> Run through MP4 export</label>
-          <label for="production-routing">Agent execution</label>
-          <select id="production-routing">
-            <option value="">Use Admin routing</option>
-            <option value="local_only">Ollama only</option>
-            <option value="local_first">Ollama, then Gemini</option>
-            <option value="cloud_first">Gemini, then Ollama</option>
-            <option value="manual_chatgpt">Manual handoff to ChatGPT Go</option>
-            <option value="manual_claude">Manual handoff to Claude Free</option>
+  <header class="studio-header">
+    <div class="header-left">
+      <button type="button" class="nav-toggle" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
+      <a class="brand" href="/#overview"><span class="brand-mark" aria-hidden="true">▣</span>MANNY STUDIO</a>
+    </div>
+    <span class="system-status" data-offline>Connecting</span>
+  </header>
+  <div class="studio-shell">
+    <aside class="studio-nav"><nav aria-label="Studio views"></nav></aside>
+    <main class="studio-content" id="studio-content">
+      <section data-pane="overview">
+        <header class="section-head">
+          <div>
+            <p class="eyebrow">Studio Workspace</p>
+            <h1>Projects Overview</h1>
+          </div>
+          <button class="primary" type="button" data-create>+ Create production</button>
+        </header>
+        <div class="metrics" id="studio-metrics"></div>
+        <div class="toolbar" role="search">
+          <input id="overview-search" type="search" placeholder="Search by project title or brief…" aria-label="Search projects">
+          <select id="overview-mode" aria-label="Filter by production mode">
+            <option value="">All modes</option>
+            <option value="short">Short video</option>
+            <option value="series">Animated series episode</option>
+            <option value="movie">Movie sequence</option>
           </select>
-          <label><input id="production-assets" type="checkbox"> Queue images for storyboard-only workflows</label>
-          <label>Target chapter length in seconds <input id="production-chapters" type="number" min="60" max="300" value="180" required></label>
-          <label><input id="production-references" type="checkbox"> Use approved project references and existing shot start frames with supported providers</label>
-        </details>
-        <p id="create-error" role="alert" hidden></p>
-        <button class="primary" type="submit">Create production</button>
-      </form>
-    </dialog>
-    <p id="production-notice" role="status"></p>
-    <section data-pane="queue"><h1>Queue</h1>
-      <div class="toolbar"><select id="queue-filter" aria-label="Queue state">
-        <option value="">All pending work</option><option value="running">Active</option>
-        <option value="queued">Queued</option><option value="paused">Paused or waiting for quota</option>
-        <option value="awaiting_input">Manual action</option><option value="failed">Failed</option>
-      </select></div>
-      <div id="studio-queue" class="overview-list"></div>
-      <section aria-labelledby="pending-title">
-        <h3 id="pending-title">Pending actions</h3>
-        <div id="pending-actions" aria-live="polite"></div>
+          <select id="overview-status" aria-label="Filter by production status">
+            <option value="in_progress">In Progress</option>
+            <option value="needs_action">Needs Action</option>
+            <option value="paused">Paused</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="all">All statuses</option>
+          </select>
+          <select id="overview-sort" aria-label="Sort projects">
+            <option value="updated">Recently updated</option>
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="name">Project name</option>
+          </select>
+          <button type="button" id="overview-clear">Clear filters</button>
+        </div>
+        <div id="project-grid" class="project-grid"><p>Loading projects…</p></div>
       </section>
 
-    <details class="panel">
-      <summary>Provider and text tools</summary>
-      <h2>AI providers</h2>
-      <button id="check" type="button">Check connections</button>
-      <ul id="providers"></ul>
-      <details>
-        <summary>Provider configuration</summary>
-        <p>Ollama uses <code>127.0.0.1:11434</code> and requires <code>qwen2.5:1.5b</code>.</p>
-        <p>Configure Gemini in <a href="/admin">Admin</a> with a dedicated Google AI Studio Free project that has Cloud Billing disabled.</p>
-        <p>ChatGPT Go and Claude Free are unavailable for automated generation here.</p>
-      </details>
-      <h2>Generate text</h2>
-      <form id="form">
-        <label for="prompt">Prompt</label>
-        <textarea id="prompt" rows="5" maxlength="6000" required></textarea>
-        <label for="routing">Routing</label>
-        <select id="routing">
-          <option value="local_only">Ollama only</option>
-          <option value="local_first">Ollama, then Gemini</option>
-          <option value="cloud_first">Gemini, then Ollama</option>
-        </select>
-        <button type="submit">Queue job</button>
-      </form>
-      <p id="notice" role="status"></p>
-    </details>
-    <section>
-      <h2>Recent jobs</h2>
-      <ul id="jobs"></ul>
-    </section>
-    </section>
-  </main></div>
+      <section data-pane="project" hidden>
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="#overview" id="back-overview">← Back to Overview</a>
+          <span aria-hidden="true">/</span>
+          <span id="workspace-crumb">Project</span>
+        </nav>
+        <div id="project-workspace"><p>Select a project from Overview.</p></div>
+      </section>
+
+      <dialog id="production-dialog">
+        <header class="section-head">
+          <h2>Create a production</h2>
+          <button type="button" id="close-create">Close</button>
+        </header>
+        <form id="production-form">
+          <label for="production-project">Project</label>
+          <select id="production-project"><option value="">Create a new project</option></select>
+          <label for="production-name">Project or workflow name (optional)</label>
+          <input id="production-name" maxlength="120">
+          <label for="production-topic">Topic or creative brief</label>
+          <textarea id="production-topic" rows="3" maxlength="400" required></textarea>
+          <label for="production-mode">Production mode</label>
+          <select id="production-mode">
+            <option value="short">Short video</option>
+            <option value="series">Animated series episode</option>
+            <option value="movie">Movie sequence</option>
+          </select>
+          <label for="production-duration">Duration in seconds</label>
+          <input id="production-duration" type="number" min="15" max="10800" value="30" required>
+          <label for="production-language">Narration language</label>
+          <select id="production-language"><option value="en">English</option><option value="hi">Hindi</option></select>
+          <label for="production-layout">Aspect ratio</label>
+          <select id="production-layout">
+            <option value="horizontal">Horizontal · 16:9</option>
+            <option value="vertical">Vertical · 9:16</option>
+            <option value="square">Square · 1:1</option>
+          </select>
+          <label for="production-style">Visual style</label>
+          <input id="production-style" value="Cinematic" maxlength="80" required>
+          <label for="production-visuals">Visual output</label>
+          <select id="production-visuals">
+            <option value="cinematic">Cinematic AI video clips</option>
+            <option value="ai_stills">AI still images with camera motion</option>
+            <option value="story_cards">Illustrated story-card animatic</option>
+          </select>
+          <label><input id="production-research" type="checkbox" checked> Search public catalogs with this topic</label>
+          <details>
+            <summary>Advanced options</summary>
+            <label for="production-size">Final export quality</label>
+            <select id="production-size"><option value="720">720p</option><option value="1080">1080p</option></select>
+            <label><input id="production-full" type="checkbox" checked> Run through MP4 export</label>
+            <label for="production-routing">Agent execution</label>
+            <select id="production-routing">
+              <option value="">Use Admin routing</option>
+              <option value="cloud_first">Gemini, then Ollama (Cloud-first)</option>
+              <option value="local_first">Ollama, then Gemini</option>
+              <option value="local_only">Ollama only</option>
+              <option value="manual_chatgpt">Manual handoff to ChatGPT Go</option>
+              <option value="manual_claude">Manual handoff to Claude Free</option>
+            </select>
+            <label><input id="production-assets" type="checkbox"> Queue images for storyboard-only workflows</label>
+            <label>Target chapter length in seconds <input id="production-chapters" type="number" min="60" max="300" value="180" required></label>
+            <label><input id="production-references" type="checkbox"> Use approved project references and existing shot start frames with supported providers</label>
+          </details>
+          <p id="create-error" role="alert" hidden></p>
+          <button class="primary" type="submit">Create production</button>
+        </form>
+      </dialog>
+      <p id="production-notice" role="status"></p>
+    </main>
+  </div>
+
   <script src="/studio/studio.js"></script>
   <script src="/media.js"></script>
   <script src="/post.js"></script>
   <script>
     const byId = id => document.getElementById(id);
     const date = seconds => new Date(seconds * 1000).toLocaleString();
+    const productionDrafts = new Map();
+    const productionCache = new Map();
+    const collectionCache = new Map();
+    const modeNames = {short: 'Short video', series: 'Animated series episode', movie: 'Movie sequence'};
+    let latestProductions = [];
+    let latestPending = {jobs: [], reviews: []};
+    let latestHealth = null;
+    let pendingProduction = null;
+    let activeProjectId = parseStudioHash().projectId;
+    let activeWorkspaceTab = parseStudioHash().tab;
+    let lastWorkspaceSig = '';
 
     async function api(path, options) {
       const response = await fetch('/api/' + path, options);
@@ -142,45 +154,12 @@
       return response.json();
     }
 
-    function list(id, lines) {
-      byId(id).replaceChildren(...lines.map(line => {
-        const item = document.createElement('li');
-        item.textContent = line;
-        return item;
-      }));
+    function postJson(body, method = 'POST') {
+      return {method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
     }
 
-    function showProviders(rows) {
-      updateCollection('studio-provider-summary', rows.filter(row =>
-        ['ollama','gemini','cloudflare','cogvideo','piper','ffmpeg'].includes(row.name)), entries =>
-        entries.map(row => element('p', row.name + ' · ' + providerState(row))));
-      list('providers', rows.map(row => {
-        const retry = row.retry_at > Date.now() / 1000 ? ' · Retry after ' + date(row.retry_at) : '';
-        return row.name + ' · ' + row.model + ' · ' + providerState(row) + retry +
-          '\nGeneration attempts: ' + row.attempts + ' · Quota responses: ' + row.quota_hits +
-          (['gemini', 'cloudflare', 'cogvideo'].includes(row.name) ? ' · Completed jobs: ' + row.generated : '') +
-          (row.message ? '\n' + row.message : '');
-      }));
-    }
-
-    let jobRefresh;
-    function refresh() {
-      if (!jobRefresh) jobRefresh = refreshJobs().finally(() => { jobRefresh = null; });
-      return jobRefresh;
-    }
-    async function refreshJobs() {
-      const [providers, jobs] = await Promise.all([api('providers'), api('jobs')]);
-      showProviders(providers);
-      list('jobs', jobs.length ? jobs.map(job => {
-        const retry = job.state === 'paused' ? ' · Next check ' + date(job.ready_at) : '';
-        return '#' + job.id + ' · ' + job.state + (job.provider ? ' · ' + job.provider : '') +
-          retry + '\n' + job.prompt + (job.result ? '\n\n' + job.result : '') +
-          (job.message ? '\n' + job.message : '');
-      }) : ['No jobs queued.']);
-    }
-
-    function showError(error) {
-      byId('notice').textContent = error.message;
+    function putAsset(file) {
+      return {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file};
     }
 
     function element(tag, text = '') {
@@ -189,96 +168,151 @@
       return node;
     }
 
-    const productionDrafts = new Map();
-    const modeNames = {short: 'Short video', series: 'Animated series episode', movie: 'Movie sequence'};
-    const stateNames = {awaiting_input:'Needs input', waiting:'Waiting to retry', chapter_ready:'Chapter ready'};
-    let pendingProduction = null;
+    function badge(text, tone = '') {
+      const span = element('span', text);
+      span.className = 'badge' + (tone ? ' ' + tone : '');
+      return span;
+    }
 
-    function renderAutomation(run, open) {
-      const auto = run.automation;
-      const cards = element('section');
-      const action = (label, value) => mediaButton(label, async () => {
-        if (value === 'cancel' && !window.confirm('Cancel remaining tasks? Completed files are kept.')) return;
-        await api('productions/' + run.id + '/control', postJson({action: value}));
-      });
-      const label = task => task.agent ? (run.stages.find(stage => stage.id === task.id)?.label || task.agent)
-        : ({image: 'Generate image', speech: 'Render narration', segment: 'Edit scene',
-            export: 'Verify and export MP4', video: 'Prepare clip'}[task.kind] || task.kind) +
-          (task.shot ? ' · Shot ' + task.shot : '');
-      cards.append(element('p', 'Production · ' + auto.state.replaceAll('_', ' ') + ' · ' +
-        (auto.chapters.length ? auto.spec.total_duration : auto.spec.duration) + 's · ' +
-        auto.spec.layout + ' · ' + auto.spec.style));
-      if (auto.chapters.length) cards.append(element('p',
-        auto.chapters.length + ' of ' + auto.spec.chapter_count + ' chapters scheduled'));
-      if (auto.spec.chapter && !auto.chapters.length) cards.append(element('p',
-        'Chapter ' + auto.spec.chapter + ' of ' + auto.spec.chapter_count));
-      const progress = element('progress');
-      progress.value = auto.state === 'completed' ? auto.expected : Math.min(auto.completed, auto.expected);
-      progress.max = auto.expected;
-      progress.setAttribute('aria-label', 'Overall production progress');
-      cards.append(progress, element('p', progress.value + ' of ' + auto.expected +
-        (auto.estimated ? ' estimated tasks' : ' tasks') + ' · ' + (auto.spec.final_size || 540) + 'p final'));
-      if (auto.activity) cards.append(element('p', 'Current activity — ' + label(auto.activity)));
-      for (const needed of auto.required) cards.append(element('p', needed));
-      if (!['completed', 'cancelled', 'chapter_ready'].includes(auto.state) && !auto.spec.root_id) {
-        cards.append(auto.control === 'paused' ? action('Resume', 'resume') : action('Pause', 'pause'),
-          action('Cancel', 'cancel'));
-        if (['failed', 'waiting'].includes(auto.state)) cards.append(action('Retry', 'retry'));
+    function formatBytes(bytes) {
+      if (!bytes) return '';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function productionError(error) {
+      byId('production-notice').textContent = error.message;
+    }
+
+    function busy(node) {
+      if (!node) return false;
+      return (node.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,button'))
+        || [...node.querySelectorAll('input[type=file]')].some(input => input.files.length || input.disabled)
+        || [...node.querySelectorAll('video,audio')].some(media => !media.paused || media.seeking || (media.currentTime > 0 && !media.ended));
+    }
+
+    function updateCollection(id, data, build) {
+      const node = byId(id);
+      if (!node) return;
+      const snapshot = JSON.stringify(data);
+      if (collectionCache.get(id) !== snapshot && !busy(node)) {
+        node.replaceChildren(...build(data));
+        collectionCache.set(id, snapshot);
       }
-      if (run.outcome === 'needs_review' && auto.state !== 'cancelled') cards.append(action('Approve storyboard', 'approve'));
-      if (auto.state === 'completed') {
-        const link = element('a', 'Open final MP4');
-        link.href = '/api/assets/' + auto.export_id + '/file';
-        cards.append(link);
+    }
+
+    function stateOf(run) {
+      return run.automation?.state || (run.outcome === 'approved' ? 'completed' : run.outcome)
+        || run.stages.find(stage => stage.state !== 'completed')?.state || 'queued';
+    }
+
+    function describeReason(msg) {
+      if (!msg) return '';
+      if (/thermal|GPU temperature/i.test(msg)) return 'Thermal safety lock active';
+      if (/Available RAM|memory/i.test(msg)) return 'Waiting for available memory';
+      if (/quota|rate limit/i.test(msg)) return 'Waiting for Gemini quota';
+      if (/Google Flow|Import|clip/i.test(msg)) return 'Waiting for manual Google Flow clip';
+      return '';
+    }
+
+    function statusMeta(run) {
+      const raw = stateOf(run);
+      const tasks = [...run.stages, ...run.assets];
+      const thermal = tasks.find(t => t.state === 'paused' && /thermal|GPU temperature/i.test(t.message || ''));
+      if (thermal || (latestHealth?.resources?.thermal_lock && raw === 'waiting')) {
+        return {key: 'needs_action', label: 'Thermal safety lock active', tone: 'bad'};
       }
-      if (auto.pending.length && auto.state !== 'cancelled') {
-        const detail = element('details');
-        detail.id = 'production-tasks-' + run.id;
-        detail.open = open.has(detail.id);
-        const list = element('ul');
-        for (const task of auto.pending) {
-          const chapter = auto.chapters.find(item => item.workflow_id === task.workflow_id);
-          list.append(element('li', (chapter ? 'Chapter ' + chapter.ordinal + ' · ' : '') + label(task) + ' · ' + task.state.replaceAll('_', ' ') +
-            (task.message ? ' · ' + task.message : '') +
-            (task.ready_at > Date.now() / 1000 ? ' · Retry ' + new Date(task.ready_at * 1000).toLocaleString() : '')));
+      const ram = tasks.find(t => t.state === 'paused' && /Available RAM|memory/i.test(t.message || ''));
+      if (ram) return {key: 'in_progress', label: 'Waiting for available memory', tone: 'warn'};
+      const quota = tasks.find(t => t.state === 'paused' && /quota|rate limit/i.test(t.message || ''));
+      if (quota) return {key: 'in_progress', label: 'Waiting for Gemini quota', tone: 'warn'};
+      if (raw === 'awaiting_input') {
+        const flow = tasks.some(t => t.state === 'awaiting_input' && t.kind === 'video');
+        return {key: 'needs_action', label: flow ? 'Waiting for manual Google Flow clip' : 'Needs user input', tone: 'warn'};
+      }
+      if (run.automation?.control === 'paused' || raw === 'paused') return {key: 'paused', label: 'Paused', tone: ''};
+      if (raw === 'completed') return {key: 'completed', label: 'Completed', tone: 'good'};
+      if (raw === 'cancelled') return {key: 'cancelled', label: 'Cancelled', tone: ''};
+      if (raw === 'failed' || raw === 'needs_review') return {key: 'failed', label: raw === 'needs_review' ? 'Needs review' : 'Failed', tone: 'bad'};
+      if (raw === 'waiting') return {key: 'in_progress', label: 'Waiting to retry', tone: 'warn'};
+      if (raw === 'running') return {key: 'in_progress', label: 'Running', tone: 'accent'};
+      return {key: 'in_progress', label: 'In progress', tone: 'accent'};
+    }
+
+    function progressOf(run) {
+      if (run.automation) {
+        const max = Math.max(1, run.automation.expected || 1);
+        const val = run.automation.state === 'completed' ? max : Math.min(run.automation.completed || 0, max);
+        return {val, max, label: `${val} / ${max} tasks`};
+      }
+      const done = run.stages.filter(s => s.state === 'completed').length;
+      const max = Math.max(1, run.stages.length);
+      return {val: done, max, label: `${done} / ${max} stages`};
+    }
+
+    function currentStageLabel(run) {
+      if (run.automation?.activity) {
+        const act = run.automation.activity;
+        return act.agent ? (run.stages.find(s => s.id === act.id)?.label || act.agent) : `${act.kind}${act.shot ? ' · Shot ' + act.shot : ''}`;
+      }
+      const pending = run.stages.find(s => s.state !== 'completed') || run.assets.find(a => !['completed', 'cancelled'].includes(a.state));
+      if (pending) return pending.label || `${pending.kind}${pending.shot ? ' · Shot ' + pending.shot : ''}`;
+      return stateOf(run) === 'completed' ? 'Final Export complete' : 'Queued';
+    }
+
+    function pendingForProject(run) {
+      const jobs = latestPending.jobs.filter(j => j.workflow_id === run.id);
+      const reviews = latestPending.reviews.filter(r => r.workflow_id === run.id);
+      const count = jobs.length + reviews.length;
+      let top = '';
+      if (jobs.length) top = jobs[0].message || (jobs[0].agent ? `Manual handoff: ${jobs[0].agent}` : `Import ${jobs[0].kind} (Shot ${jobs[0].shot})`);
+      else if (reviews.length) top = reviews[0].problem || 'Approve storyboard to continue';
+      else if (run.automation?.required?.length) top = run.automation.required[0];
+      return {count, top};
+    }
+
+    function formatted(value) {
+      if (Array.isArray(value)) {
+        const items = element('ul');
+        for (const item of value) {
+          const entry = element('li');
+          entry.append(formatted(item));
+          items.append(entry);
         }
-        detail.append(element('summary', 'Pending tasks'), list);
-        cards.append(detail);
+        return items;
       }
-      return cards;
+      if (value && typeof value === 'object') {
+        const fields = element('dl');
+        fields.className = 'definition';
+        for (const [key, item] of Object.entries(value)) {
+          const description = element('dd');
+          description.append(formatted(item));
+          fields.append(element('dt', key.replaceAll('_', ' ')), description);
+        }
+        return fields;
+      }
+      return element('span', value == null ? '' : String(value));
     }
 
-    async function updateProjectChoices() {
-      const select = byId('production-project');
-      const selected = select.value || localStorage.getItem('studio-project') || '';
-      const projects = await api('production-projects');
-      select.replaceChildren(new Option('Create a new project', ''),
-        ...projects.map(project => new Option(project.name, project.id)));
-      if (projects.some(project => String(project.id) === selected)) select.value = selected;
-    }
-    byId('production-project').addEventListener('change', event =>
-      localStorage.setItem('studio-project',event.target.value));
-
-    function postJson(body) {
-      return {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+    function rawOutput(value) {
+      const details = element('details');
+      details.append(element('summary', 'Technical data'), element('pre', JSON.stringify(value, null, 2)));
+      return details;
     }
 
     function handoff(stage) {
       const form = element('form');
       const prompt = element('textarea');
       prompt.readOnly = true;
-      prompt.rows = 5;
-      prompt.value = stage.prompt;
+      prompt.rows = 4;
+      prompt.value = stage.prompt || '';
       prompt.setAttribute('aria-label', 'Agent prompt');
       const copy = element('button', 'Copy prompt');
       copy.type = 'button';
       copy.addEventListener('click', async () => {
         prompt.select();
-        try {
-          await navigator.clipboard.writeText(stage.prompt);
-        } catch {
-          byId('production-notice').textContent = 'Prompt selected. Use your copy shortcut.';
-        }
+        try { await navigator.clipboard.writeText(stage.prompt || ''); byId('production-notice').textContent = 'Prompt copied.'; }
+        catch { byId('production-notice').textContent = 'Prompt selected.'; }
       });
       const output = element('textarea');
       output.setAttribute('aria-label', 'Provider JSON response');
@@ -287,8 +321,8 @@
       output.required = true;
       output.addEventListener('input', () => productionDrafts.set(stage.id, output.value));
       const submit = element('button', 'Save response and continue');
-      form.append(element('p', 'Manual handoff · ' + stage.manual_provider),
-        prompt, copy, output, submit);
+      submit.className = 'primary';
+      form.append(element('p', 'Manual handoff · ' + (stage.manual_provider || 'External AI')), prompt, copy, output, submit);
       form.addEventListener('submit', async event => {
         event.preventDefault();
         submit.disabled = true;
@@ -306,315 +340,648 @@
       return form;
     }
 
-    function putAsset(file) {
-      return {method: 'PUT', headers: {'Content-Type': 'application/octet-stream'}, body: file};
+    // --- Overview Filters & Persistence ---
+    const filterDefaults = {search: '', mode: '', status: 'in_progress', sort: 'updated'};
+    function loadOverviewFilters() {
+      try { return {...filterDefaults, ...JSON.parse(localStorage.getItem('studio-overview-filters') || '{}')}; }
+      catch { return {...filterDefaults}; }
+    }
+    function saveOverviewFilters() {
+      localStorage.setItem('studio-overview-filters', JSON.stringify({
+        search: byId('overview-search').value,
+        mode: byId('overview-mode').value,
+        status: byId('overview-status').value,
+        sort: byId('overview-sort').value,
+      }));
+    }
+    const initFilters = loadOverviewFilters();
+    byId('overview-search').value = initFilters.search;
+    byId('overview-mode').value = initFilters.mode;
+    byId('overview-status').value = initFilters.status;
+    byId('overview-sort').value = initFilters.sort;
+
+    for (const id of ['overview-search', 'overview-mode', 'overview-status', 'overview-sort']) {
+      byId(id).addEventListener(id === 'overview-search' ? 'input' : 'change', () => {
+        saveOverviewFilters();
+        renderOverview(latestProductions);
+      });
+    }
+    byId('overview-clear').addEventListener('click', () => {
+      byId('overview-search').value = '';
+      byId('overview-mode').value = '';
+      byId('overview-status').value = 'in_progress';
+      byId('overview-sort').value = 'updated';
+      saveOverviewFilters();
+      renderOverview(latestProductions);
+    });
+
+    async function doControl(runId, actionName) {
+      if (actionName === 'cancel' && !window.confirm('Cancel remaining tasks? Completed files are kept.')) return;
+      await api('productions/' + runId + '/control', postJson({action: actionName}));
+      byId('production-notice').textContent = `Production ${actionName} applied.`;
+      await refreshProductions();
     }
 
-    for (const button of document.querySelectorAll('[data-create]')) {
-      button.onclick = () => byId('production-dialog').showModal();
-    }
-    byId('close-create').onclick = () => byId('production-dialog').close();
-    for (const name of ['mode','language','layout','size','style','visuals','duration','chapters']) {
-      const control = byId('production-' + name);
-      const key = 'studio-preference-' + name;
-      const saved = localStorage.getItem(key);
-      if (saved) control.value = saved;
-      control.addEventListener('change',() => localStorage.setItem(key,control.value));
-    }
-    const productionCache = new Map();
-    const collectionCache = new Map();
-    let displayedActions;
-    function stateOf(run) {
-      return run.automation?.state || (run.outcome === 'approved' ? 'completed' : run.outcome)
-        || run.stages.find(stage => stage.state !== 'completed')?.state || 'queued';
-    }
-    function busy(node) {
-      return node.contains(document.activeElement) && document.activeElement.matches('input,select,textarea,button')
-        || [...node.querySelectorAll('input[type=file]')].some(input => input.files.length || input.disabled)
-        || [...node.querySelectorAll('video,audio')].some(media => !media.paused || media.seeking || (media.currentTime > 0 && !media.ended));
-    }
-    function updateCollection(id, data, build) {
-      const node = byId(id);
-      const snapshot = JSON.stringify(data);
-      if (collectionCache.get(id) !== snapshot && !busy(node)) {
-        node.replaceChildren(...build(data));
-        collectionCache.set(id, snapshot);
-      }
-    }
-    function productionTab(block, panels) {
-      const tabs = element('div');
-      tabs.className = 'tabs';
-      tabs.setAttribute('role','tablist');
-      const content = Object.entries(panels);
-      const key = 'studio-tab-' + block.id;
-      const choose = label => {
-        localStorage.setItem(key,label);
-        content.forEach(([name, pane], index) => {
-          pane.hidden = name !== label;
-          tabs.children[index].setAttribute('aria-selected', String(name === label));
-        });
-      };
-      for (const [name, pane] of content) {
-        const button = element('button',name);
-        button.type = 'button';
-        button.setAttribute('role','tab');
-        pane.setAttribute('role','tabpanel');
-        button.onclick = () => choose(name);
-        tabs.append(button);
-      }
-      block.append(tabs,...content.map(([,pane]) => pane));
-      const saved = localStorage.getItem(key);
-      choose(panels[saved] ? saved : content[0][0]);
-    }
-    function formatted(value) {
-      if (Array.isArray(value)) {
-        const items = element('ul');
-        for (const item of value) {
-          const entry = element('li');
-          entry.append(formatted(item));
-          items.append(entry);
-        }
-        return items;
-      }
-      if (value && typeof value === 'object') {
-        const fields = element('dl');
-        fields.className = 'definition';
-        for (const [key, item] of Object.entries(value)) {
-          const description = element('dd');
-          description.append(formatted(item));
-          fields.append(element('dt',key.replaceAll('_',' ')),description);
-        }
-        return fields;
-      }
-      return element('span',value == null ? '' : String(value));
-    }
-    function rawOutput(value) {
-      const details = element('details');
-      details.append(element('summary','Technical data'),element('pre',JSON.stringify(value,null,2)));
-      return details;
-    }
-    let latestProductions = [];
-    function renderQueue(runs) {
-      const state = byId('queue-filter').value;
-      const tasks = runs.flatMap(run => [...run.stages, ...run.assets].filter(task =>
-        !['completed','cancelled'].includes(task.state) &&
-        (!state || task.state === state || (state === 'failed' && task.state === 'blocked')))
-        .map(task => ({...task, name:run.name, workflow:run.id})));
-      updateCollection('studio-queue',[...new Map(tasks.map(task => [task.id,task])).values()],rows =>
-        rows.length ? rows.map(task => {
-          const row = element('article');
-          row.className = 'panel';
-          row.append(productionLink(task.name,'production-' + task.workflow),
-            element('h3',(task.label || task.kind) + (task.shot ? ' · Shot ' + task.shot : '')),
-            element('p',task.state.replaceAll('_',' ') +
-              (task.ready_at > Date.now() / 1000 ? ' · Retry ' + date(task.ready_at) : '') +
-              (task.message ? ' · ' + task.message : '')));
-          return row;
-        }) : [element('p','No tasks match this view.')]);
-    }
-    byId('queue-filter').addEventListener('change',() => renderQueue(latestProductions));
-    function renderCollections(runs) {
-      updateCollection('studio-metrics', [
-        ['Projects', new Set(runs.map(run => run.project_id ?? run.id)).size],
-        ['Active', runs.filter(run => !['completed','cancelled'].includes(stateOf(run))).length],
-        ['Exports', runs.flatMap(run => run.assets).filter(asset => asset.kind === 'export' && asset.state === 'completed').length],
-      ], rows => rows.map(([label,value]) => {
+    function renderOverview(runs) {
+      const summary = [
+        ['Total Projects', runs.length],
+        ['In Progress', runs.filter(r => ['in_progress', 'needs_action'].includes(statusMeta(r).key)).length],
+        ['Needs Action', runs.filter(r => statusMeta(r).key === 'needs_action' || pendingForProject(r).count > 0).length],
+        ['Completed', runs.filter(r => statusMeta(r).key === 'completed').length],
+      ];
+      updateCollection('studio-metrics', summary, rows => rows.map(([label, value]) => {
         const card = element('article');
         card.className = 'metric';
-        card.append(element('strong',String(value)),element('span',label));
+        card.append(element('strong', String(value)), element('span', label));
         return card;
       }));
-      const recent = runs.slice(0,6).map(run => ({
-        id:run.id, name:run.name, mode:run.mode, state:stateOf(run), automation:run.automation,
-        thumb:run.assets.find(asset => asset.kind === 'image' && asset.state === 'completed'),
-      }));
-      updateCollection('studio-recent', recent, rows => rows.length ? rows.map(run => {
-        const row = productionLink('', 'production-' + run.id);
-        row.className = 'overview-row';
-        const image = run.thumb ? element('img') : element('span','▤');
-        image.className = 'thumb';
-        if (run.thumb) { image.src = assetUrl(run.thumb.id); image.alt = ''; }
-        const body = element('div');
-        const state = element('span',run.state === 'awaiting_input' && run.automation?.pending.some(task =>
-          task.kind === 'video' && task.state === 'awaiting_input') ? 'Waiting for clips'
-          : stateNames[run.state] || run.state.charAt(0).toUpperCase() + run.state.slice(1));
-        state.className = run.state === 'completed' ? 'good' : run.state === 'awaiting_input' ? 'warn' : 'muted';
-        const seconds = run.automation?.spec.total_duration || run.automation?.spec.duration;
-        body.append(element('h3',run.name),element('p',modeNames[run.mode] + (seconds ? ' · ' + seconds + ' seconds' : '')),state);
-        if (run.automation && run.state !== 'completed') {
-          const progress = element('progress');
-          progress.max = Math.max(1,run.automation.expected);
-          progress.value = run.automation.completed;
-          progress.setAttribute('aria-label','Production progress');
-          body.append(progress);
-        }
-        row.append(image,body);
-        return row;
-      }) : [element('p','Create a production to get started.')]);
-      for (const [id,exportsOnly] of [['gallery-assets',false],['gallery-exports',true]]) {
-        const assets = runs.flatMap(run => run.assets.filter(asset => asset.state === 'completed' &&
-          (exportsOnly ? asset.kind === 'export' : ['image','reference','video','speech','music','effect'].includes(asset.kind)))
-          .map(asset => ({...asset, workflow:run.id, name:run.name})));
-        updateCollection(id,[...new Map(assets.map(asset => [asset.id, asset])).values()],items => items.length ? items.map(asset => {
-          const card = element('article');
-          card.className = 'panel gallery-card';
-          const player = ['speech','music','effect','video','export'].includes(asset.kind)
-            ? element(['video','export'].includes(asset.kind) ? 'video' : 'audio') : element('img');
-          player.src = assetUrl(asset.id);
-          if (player instanceof HTMLMediaElement) { player.controls = true; player.preload = 'none'; }
-          else { player.loading = 'lazy'; player.alt = asset.label || 'Production asset'; }
-          card.append(element('h3',asset.name),
-            element('p',(asset.kind === 'export' ? 'MP4 export' : ['image','reference','video'].includes(asset.kind) ? visualOrigin(asset) : asset.kind) + ' · Version #' + asset.id),player,
-            productionLink('Open production','production-' + asset.workflow),document.createTextNode(' · '),
-            postDownload('Download',assetUrl(asset.id)));
-          return card;
-        }) : [element('p',exportsOnly ? 'Completed videos will appear here.' : 'Production media will appear here.')]);
+
+      const q = byId('overview-search').value.trim().toLowerCase();
+      const mode = byId('overview-mode').value;
+      const status = byId('overview-status').value;
+      const sort = byId('overview-sort').value;
+
+      let filtered = runs.filter(run => {
+        if (q && !(run.name + ' ' + run.topic).toLowerCase().includes(q)) return false;
+        if (mode && run.mode !== mode) return false;
+        const meta = statusMeta(run);
+        if (status === 'in_progress') return ['in_progress', 'needs_action'].includes(meta.key);
+        if (status === 'needs_action') return meta.key === 'needs_action' || pendingForProject(run).count > 0;
+        if (status !== 'all') return meta.key === status;
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        if (sort === 'name') return a.name.localeCompare(b.name);
+        if (sort === 'oldest') return a.id - b.id;
+        return b.id - a.id;
+      });
+
+      const grid = byId('project-grid');
+      if (!filtered.length) {
+        grid.replaceChildren(element('p', runs.length ? 'No projects match the current filters.' : 'Create a production to get started.'));
+        return;
       }
-    }
-    function productionLink(label, id) {
-      const link = element('a', label);
-      link.href = '#' + id;
-      return link;
-    }
-    function renderPending(actions) {
-      const snapshot = JSON.stringify(actions);
-      if (snapshot === displayedActions || busy(byId('pending-actions'))) return;
-      displayedActions = snapshot;
-      const items = element('ul');
-      for (const task of actions.jobs) {
-        const row = element('li');
-        const target = task.agent ? 'production-stage-' + task.id : 'production-' + task.workflow_id;
-        row.append(productionLink(task.name + (task.shot ? ' · Shot ' + task.shot : ''), target),
-          element('p', task.message || (task.agent ? 'Complete the agent handoff.' : 'Import an asset.')));
-        if (task.message.includes(' in Admin')) {
-          const admin = element('a', 'Open Admin settings');
-          admin.href = '/admin';
-          row.append(admin);
+
+      const cards = filtered.map(run => {
+        const card = element('article');
+        card.className = 'project-card';
+        card.tabIndex = 0;
+        const openProject = () => { location.hash = `project-${run.id}/${localStorage.getItem('studio-project-tab-' + run.id) || 'workflow'}`; };
+        card.addEventListener('click', event => {
+          if (event.target.closest('details,button,a')) return;
+          openProject();
+        });
+        card.addEventListener('keydown', event => {
+          if (event.key === 'Enter' && event.target === card) openProject();
+        });
+
+        const thumbAsset = run.assets.find(a => a.kind === 'image' && a.state === 'completed');
+        if (thumbAsset) {
+          const img = element('img');
+          img.className = 'card-thumb';
+          img.src = assetUrl(thumbAsset.id);
+          img.alt = '';
+          img.loading = 'lazy';
+          card.append(img);
+        } else {
+          const placeholder = element('div', modeNames[run.mode] || run.mode);
+          placeholder.className = 'card-thumb';
+          card.append(placeholder);
         }
-        if (task.kind && ['image', 'video', 'reference'].includes(task.kind)) {
-          if (task.flow) row.append(mediaLink('Open Google Flow', 'https://labs.google/fx/tools/flow'));
-          if (task.source_id) row.append(mediaLink('Open start frame', assetUrl(task.source_id)));
-          for (const id of JSON.parse(task.reference_ids || '[]')) {
-            row.append(mediaLink('Open reference ' + id, assetUrl(id)));
+
+        const top = element('div');
+        top.className = 'card-top';
+        const title = element('h3', run.name);
+        const menu = element('details');
+        menu.className = 'card-menu';
+        const sum = element('summary', '⋯');
+        sum.setAttribute('aria-label', 'Project actions for ' + run.name);
+        const list = element('div');
+        list.className = 'card-menu-list';
+        const addAction = (label, fn, danger = false) => {
+          const btn = element('button', label);
+          btn.type = 'button';
+          if (danger) btn.className = 'danger';
+          btn.addEventListener('click', async e => {
+            e.stopPropagation();
+            menu.open = false;
+            try { await fn(); } catch (err) { productionError(err); }
+          });
+          list.append(btn);
+        };
+        addAction('Rename', async () => {
+          const next = window.prompt('Rename project:', run.name);
+          if (next && next.trim() && next.trim() !== run.name) {
+            await api('productions/' + run.id, postJson({name: next.trim()}, 'PATCH'));
+            await refreshProductions();
           }
-          row.append(mediaButton('Copy prompt', () => navigator.clipboard.writeText(task.prompt)),
-            importControl(task));
+        });
+        const meta = statusMeta(run);
+        if (run.automation && !['completed', 'cancelled'].includes(meta.key)) {
+          if (run.automation.control === 'paused') addAction('Resume', () => doControl(run.id, 'resume'));
+          else addAction('Pause', () => doControl(run.id, 'pause'));
+          addAction('Cancel', () => doControl(run.id, 'cancel'), true);
         }
-        items.append(row);
-      }
-      for (const review of actions.reviews) {
-        const row = element('li');
-        row.append(productionLink(review.name, 'production-' + review.workflow_id),
-          element('p', review.problem || 'Review the storyboard decision.'));
-        items.append(row);
-      }
-      byId('pending-actions').replaceChildren(items.children.length ? items : element('p', 'No actions required.'));
+        addAction('Delete', async () => {
+          if (!window.confirm(`Delete "${run.name}" and its generated files? This cannot be undone.`)) return;
+          await api('productions/' + run.id, {method: 'DELETE'});
+          byId('production-notice').textContent = 'Project deleted.';
+          await refreshProductions();
+        }, true);
+        menu.append(sum, list);
+        top.append(title, menu);
+        card.append(top);
+
+        const desc = element('p', run.topic.length > 110 ? run.topic.slice(0, 107) + '…' : run.topic);
+        card.append(desc);
+
+        const badges = element('div');
+        badges.className = 'stage-meta';
+        badges.append(badge(modeNames[run.mode] || run.mode), badge(meta.label, meta.tone));
+        card.append(badges);
+
+        const prog = progressOf(run);
+        const progressEl = element('progress');
+        progressEl.value = prog.val;
+        progressEl.max = prog.max;
+        card.append(progressEl, element('p', `${prog.label} · Stage: ${currentStageLabel(run)}`));
+
+        const pend = pendingForProject(run);
+        if (pend.count > 0 || pend.top) {
+          const p = element('p', (pend.count > 0 ? `(${pend.count} pending) ` : '') + (pend.top || 'Action required'));
+          p.className = 'warn';
+          card.append(p);
+        }
+        if (run.created_at) {
+          card.append(element('p', 'Updated: ' + new Date(run.created_at.replace(' ', 'T') + 'Z').toLocaleString()));
+        }
+        return card;
+      });
+      if (!busy(grid)) grid.replaceChildren(...cards);
     }
+
+    // --- Individual Project Workspace ---
+    const WORKFLOW_GROUPS = [
+      {id: 'research_concept', name: 'Research and Concept', agents: ['master', 'research', 'creative']},
+      {id: 'script', name: 'Script and Screenplay', agents: ['writer']},
+      {id: 'characters', name: 'Characters and Continuity', agents: ['design', 'continuity']},
+      {id: 'storyboard', name: 'Storyboard', agents: ['storyboard', 'review']},
+      {id: 'images', name: 'Image Generation', agents: ['prompts'], assetKinds: ['image']},
+      {id: 'video', name: 'Video Generation', assetKinds: ['video']},
+      {id: 'audio', name: 'Voice and Audio', assetKinds: ['speech']},
+      {id: 'editing', name: 'Editing and Composition', assetKinds: ['segment']},
+      {id: 'export', name: 'Final Export', assetKinds: ['export']},
+    ];
+
+    function buildWorkflowTab(run, open) {
+      const wrap = element('div');
+      wrap.className = 'stage-list';
+      for (const group of WORKFLOW_GROUPS) {
+        const agentTasks = run.stages.filter(s => (group.agents || []).includes(s.agent));
+        const mediaTasks = run.assets.filter(a => (group.assetKinds || []).includes(a.kind) && a.workflow_id === run.id);
+        const tasks = [...agentTasks, ...mediaTasks];
+        const card = element('details');
+        card.className = 'stage-card';
+        card.id = `stage-${run.id}-${group.id}`;
+
+        const done = tasks.filter(t => t.state === 'completed').length;
+        const total = tasks.length;
+        const attention = tasks.some(t => t.state === 'awaiting_input' || t.state === 'failed');
+        const pausedReason = tasks.find(t => t.state === 'paused' && describeReason(t.message));
+        const errTask = tasks.find(t => t.state === 'failed' || (t.state === 'paused' && t.message));
+
+        let stageState = 'Not started';
+        let tone = '';
+        if (!total) {
+          stageState = run.outcome === 'approved' ? 'Not scheduled' : 'Waiting for storyboard';
+        } else if (done === total) {
+          stageState = 'Completed';
+          tone = 'good';
+        } else if (tasks.some(t => t.state === 'awaiting_input')) {
+          stageState = tasks.some(t => t.state === 'awaiting_input' && t.kind === 'video')
+            ? 'Waiting for manual Google Flow clip' : 'Needs user input';
+          tone = 'warn';
+        } else if (pausedReason) {
+          stageState = describeReason(pausedReason.message);
+          tone = 'warn';
+        } else if (tasks.some(t => t.state === 'failed')) {
+          stageState = 'Failed';
+          tone = 'bad';
+        } else if (tasks.some(t => t.state === 'running')) {
+          stageState = 'Running';
+          tone = 'accent';
+        } else if (tasks.some(t => t.state === 'paused')) {
+          stageState = 'Paused';
+          tone = 'warn';
+        } else {
+          stageState = 'Queued';
+        }
+
+        if (attention || pausedReason) card.classList.add('needs-attention');
+        card.open = open.has(card.id) || (attention && done < total);
+
+        const summary = element('summary');
+        const left = element('span', group.name);
+        const meta = element('span');
+        meta.className = 'stage-meta';
+        const providers = [...new Set(tasks.map(t => t.provider).filter(Boolean))];
+        meta.append(
+          badge(stageState, tone),
+          element('span', total ? `${done}/${total} tasks` : '0 tasks'),
+        );
+        if (providers.length) meta.append(element('span', 'Provider: ' + providers.join(', ')));
+        summary.append(left, meta);
+        card.append(summary);
+
+        const body = element('div');
+        body.className = 'stage-body';
+        if (errTask?.message) {
+          const err = element('p', errTask.message);
+          err.className = errTask.state === 'failed' ? 'bad' : 'warn';
+          body.append(err);
+        }
+        if (!tasks.length) {
+          body.append(element('p', 'No tasks queued for this stage yet.'));
+        }
+        for (const stage of agentTasks) {
+          const item = element('div');
+          item.className = 'panel';
+          item.append(element('h4', `${stage.label}${stage.revision ? ' (Revision)' : ''} · ${stage.state.replaceAll('_', ' ')}${stage.provider ? ' · ' + stage.provider : ''}`));
+          if (stage.message) item.append(element('p', stage.message));
+          if (stage.state === 'awaiting_input') item.append(handoff(stage));
+          if (stage.result) {
+            item.append(formatted(stage.result), rawOutput(stage.result));
+          }
+          body.append(item);
+        }
+        for (const asset of mediaTasks) {
+          const item = element('div');
+          item.className = 'panel';
+          item.append(element('h4', `${asset.kind.toUpperCase()}${asset.shot ? ' · Shot ' + asset.shot : ''} · ${asset.state.replaceAll('_', ' ')}${asset.provider ? ' · ' + asset.provider : ''}`));
+          if (asset.message) item.append(element('p', asset.message));
+          if (asset.state === 'awaiting_input') item.append(manualAsset(asset, open));
+          if (asset.state === 'completed') {
+            if (['image', 'video'].includes(asset.kind)) item.append(assetPreview(asset));
+            else if (asset.kind === 'speech') {
+              const audio = element('audio');
+              audio.controls = true; audio.preload = 'none'; audio.src = assetUrl(asset.id);
+              item.append(audio);
+            }
+          }
+          body.append(item);
+        }
+        card.append(body);
+        wrap.append(card);
+      }
+      return wrap;
+    }
+
+    function buildStoryTab(run) {
+      const wrap = element('div');
+      wrap.className = 'story-grid';
+      const byAgent = name => run.stages.filter(s => s.agent === name).at(-1);
+      const sections = [
+        ['Research', byAgent('research')],
+        ['Creative Direction', byAgent('creative')],
+        ['Script and Screenplay', byAgent('writer')],
+        ['Characters & Project Memory', byAgent('design')],
+        ['Continuity', byAgent('continuity')],
+        ['Storyboard', byAgent('storyboard')],
+        ['Generation Prompts', byAgent('prompts')],
+      ];
+      for (const [title, stage] of sections) {
+        const sec = element('section');
+        sec.className = 'story-section';
+        sec.append(element('h3', title));
+        if (title === 'Characters & Project Memory' && run.memory) {
+          sec.append(element('h4', 'Established Project Memory'), formatted(run.memory), rawOutput(run.memory));
+        }
+        if (!stage) {
+          sec.append(element('p', 'Not generated yet.'));
+        } else {
+          sec.append(badge(stage.state.replaceAll('_', ' '), stage.state === 'completed' ? 'good' : 'warn'));
+          if (stage.state === 'awaiting_input') sec.append(handoff(stage));
+          if (stage.result) {
+            if (stage.agent === 'storyboard' && Array.isArray(stage.result.shots)) {
+              const ol = element('ol');
+              for (const shot of stage.result.shots) {
+                ol.append(element('li', `${shot.framing} · ${shot.setting}\n${shot.action}\nAudio: ${shot.audio}`));
+              }
+              sec.append(ol);
+            } else {
+              sec.append(formatted(stage.result));
+            }
+            sec.append(rawOutput(stage.result));
+          } else if (stage.message) {
+            sec.append(element('p', stage.message));
+          }
+        }
+        wrap.append(sec);
+      }
+      if (run.automation?.chapters?.length) {
+        const chap = element('section');
+        chap.className = 'story-section';
+        chap.append(element('h3', 'Chapters'));
+        const ul = element('ul');
+        for (const c of run.automation.chapters) {
+          const li = element('li');
+          const link = element('a', `Chapter ${c.ordinal} · ${c.outcome || 'in progress'}`);
+          link.href = `#project-${c.workflow_id}/workflow`;
+          li.append(link);
+          ul.append(li);
+        }
+        chap.append(ul);
+        wrap.append(chap);
+      }
+      return wrap;
+    }
+
+    function buildAssetsTab(run, open) {
+      const wrap = element('div');
+      const boards = run.stages.filter(s => s.agent === 'storyboard' && s.state === 'completed');
+      if (run.outcome === 'approved' && boards.length) {
+        wrap.append(renderMedia(run, boards.at(-1).result.shots, open));
+        const audioSec = element('section');
+        audioSec.className = 'panel';
+        audioSec.append(element('h4', 'Project Audio & Narration'), soundLibrary(run, open));
+        const speeches = run.assets.filter(a => a.kind === 'speech' && a.state === 'completed');
+        if (speeches.length) {
+          const ul = element('ul');
+          for (const sp of speeches) {
+            const li = element('li', `Shot ${sp.shot} narration · #${sp.id}`);
+            const audio = element('audio');
+            audio.controls = true; audio.preload = 'none'; audio.src = assetUrl(sp.id);
+            li.append(audio);
+            ul.append(li);
+          }
+          audioSec.append(ul);
+        }
+        wrap.append(audioSec);
+      } else {
+        wrap.append(element('p', 'Approve the storyboard in Workflow to generate or import shot assets.'));
+      }
+      return wrap;
+    }
+
+    function buildQueueTab(run) {
+      const wrap = element('div');
+      wrap.className = 'story-grid';
+      const tasks = [...run.stages, ...run.assets.filter(a => a.workflow_id === run.id)];
+      if (!tasks.length) {
+        wrap.append(element('p', 'No tasks in this project queue.'));
+        return wrap;
+      }
+      for (const t of tasks) {
+        const card = element('article');
+        card.className = 'panel';
+        const title = t.label || `${t.kind}${t.shot ? ' · Shot ' + t.shot : ''}`;
+        const reason = describeReason(t.message);
+        card.append(
+          element('h4', `${title} (#${t.id})`),
+          badge(reason || t.state.replaceAll('_', ' '), t.state === 'completed' ? 'good' : t.state === 'failed' ? 'bad' : 'warn'),
+        );
+        if (t.provider) card.append(element('p', 'Provider: ' + t.provider));
+        if (t.ready_at > Date.now() / 1000) card.append(element('p', 'Next retry: ' + date(t.ready_at)));
+        if (t.message) card.append(element('p', t.message));
+        wrap.append(card);
+      }
+      return wrap;
+    }
+
+    function buildExportsTab(run, open) {
+      const wrap = element('div');
+      const boards = run.stages.filter(s => s.agent === 'storyboard' && s.state === 'completed');
+      if (run.outcome === 'approved' && boards.length) {
+        wrap.append(renderPost(run, boards.at(-1).result.shots, open));
+      } else {
+        wrap.append(element('p', 'Exports become available once the storyboard is approved.'));
+      }
+      const exports = run.assets.filter(a => a.kind === 'export' && a.workflow_id === run.id);
+      if (exports.length) {
+        const history = element('section');
+        history.className = 'panel';
+        history.append(element('h3', 'Export History'));
+        for (const exp of exports) {
+          const opts = jobOptions(exp);
+          const meta = `${opts.size || 720}p · ${opts.layout || 'horizontal'} · ${opts.language || 'en'}` +
+            (exp.file_size ? ` · ${formatBytes(exp.file_size)}` : '');
+          history.append(element('p', `Export #${exp.id} · ${meta} · ${exp.state}`));
+        }
+        wrap.append(history);
+      }
+      return wrap;
+    }
+
+    function buildSettingsTab(run, open) {
+      const wrap = element('div');
+      wrap.className = 'story-grid';
+
+      const basic = element('section');
+      basic.className = 'panel';
+      basic.append(element('h3', 'Basic Project Settings'));
+      const renameForm = element('form');
+      const nameInput = element('input');
+      nameInput.value = run.name;
+      nameInput.maxLength = 120;
+      nameInput.required = true;
+      const saveBtn = element('button', 'Rename project');
+      saveBtn.className = 'primary';
+      renameForm.append(element('label', 'Project title'), nameInput, saveBtn);
+      renameForm.addEventListener('submit', async e => {
+        e.preventDefault();
+        saveBtn.disabled = true;
+        try {
+          await api('productions/' + run.id, postJson({name: nameInput.value.trim()}, 'PATCH'));
+          byId('production-notice').textContent = 'Project renamed.';
+          await refreshProductions();
+        } catch (err) { productionError(err); }
+        finally { saveBtn.disabled = false; }
+      });
+      basic.append(renameForm);
+      if (run.automation?.spec) {
+        basic.append(element('h4', 'Production Configuration (Read-only)'));
+        basic.append(formatted(run.automation.spec));
+      }
+      wrap.append(basic);
+
+      const adv = element('section');
+      adv.className = 'panel';
+      adv.append(
+        element('h3', 'Advanced & Voice Settings'),
+        element('p', 'Changing voices or export preferences only affects future renders. Existing completed outputs are preserved until you choose to regenerate.'),
+      );
+      const draft = postDrafts.get(run.id) || {
+        language: run.automation?.spec.language || 'en',
+        layout: run.automation?.spec.layout || 'horizontal',
+        size: String(run.automation?.spec.final_size || 720),
+        transition: 'fade', music: 'builtin', effect: '', scripts: {}, visuals: {}, variant: 'm1',
+      };
+      postDrafts.set(run.id, draft);
+      adv.append(voicePanel(run, draft, open));
+      wrap.append(adv);
+      return wrap;
+    }
+
+    function renderWorkspace(run) {
+      const container = byId('project-workspace');
+      if (!run) {
+        byId('workspace-crumb').textContent = 'Not found';
+        container.replaceChildren(element('p', 'Project not found. Return to Overview to select a project.'));
+        return;
+      }
+      byId('workspace-crumb').textContent = run.name;
+      const sig = JSON.stringify({run, tab: activeWorkspaceTab, thermal: latestHealth?.resources?.thermal_lock});
+      if (sig === lastWorkspaceSig || busy(container)) return;
+      lastWorkspaceSig = sig;
+
+      const open = new Set([...container.querySelectorAll('details[open]')].map(d => d.id).filter(Boolean));
+      const meta = statusMeta(run);
+      const prog = progressOf(run);
+      const pend = pendingForProject(run);
+
+      const header = element('section');
+      header.className = 'workspace-head';
+      const titleRow = element('div');
+      titleRow.className = 'section-head';
+      const titleBlock = element('div');
+      titleBlock.append(element('h1', run.name), element('p', run.topic));
+      const actions = element('div');
+      actions.className = 'workspace-actions';
+      const addCtrl = (label, act, cls = '') => {
+        const b = mediaButton(label, () => doControl(run.id, act));
+        if (cls) b.className = cls;
+        actions.append(b);
+      };
+      if (run.automation && !['completed', 'cancelled', 'chapter_ready'].includes(run.automation.state) && !run.automation.spec.root_id) {
+        if (run.automation.control === 'paused') addCtrl('Resume', 'resume', 'primary');
+        else addCtrl('Pause', 'pause');
+        if (['failed', 'waiting'].includes(run.automation.state)) addCtrl('Retry', 'retry');
+        addCtrl('Cancel', 'cancel', 'danger');
+      }
+      if (run.outcome === 'needs_review' && run.automation?.state !== 'cancelled') {
+        addCtrl('Approve storyboard', 'approve', 'primary');
+      }
+      titleRow.append(titleBlock, actions);
+      header.append(titleRow);
+
+      const metaRow = element('div');
+      metaRow.className = 'stage-meta';
+      metaRow.append(badge(modeNames[run.mode] || run.mode), badge(meta.label, meta.tone), element('span', prog.label));
+      if (run.automation?.spec) {
+        const s = run.automation.spec;
+        metaRow.append(element('span', `${s.total_duration || s.duration}s · ${s.layout} · ${s.style} · ${s.final_size || 720}p`));
+      }
+      header.append(metaRow);
+
+      const progressEl = element('progress');
+      progressEl.value = prog.val; progressEl.max = prog.max;
+      header.append(progressEl);
+
+      if (pend.count > 0 || pend.top) {
+        const alert = element('div', (pend.count > 0 ? `${pend.count} pending action(s): ` : '') + (pend.top || 'Action required'));
+        alert.className = 'alert-banner' + (meta.tone === 'bad' ? ' bad' : '');
+        header.append(alert);
+      }
+
+      const tabs = element('div');
+      tabs.className = 'tabs';
+      tabs.setAttribute('role', 'tablist');
+      const tabDefs = [
+        ['workflow', 'Workflow'],
+        ['story', 'Story'],
+        ['assets', 'Assets'],
+        ['queue', 'Queue'],
+        ['exports', 'Exports'],
+        ['settings', 'Settings'],
+      ];
+      for (const [key, label] of tabDefs) {
+        const btn = element('button', label);
+        btn.type = 'button';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(activeWorkspaceTab === key));
+        btn.addEventListener('click', () => {
+          activeWorkspaceTab = key;
+          location.hash = `project-${run.id}/${key}`;
+        });
+        tabs.append(btn);
+      }
+
+      let body;
+      if (activeWorkspaceTab === 'story') body = buildStoryTab(run);
+      else if (activeWorkspaceTab === 'assets') body = buildAssetsTab(run, open);
+      else if (activeWorkspaceTab === 'queue') body = buildQueueTab(run);
+      else if (activeWorkspaceTab === 'exports') body = buildExportsTab(run, open);
+      else if (activeWorkspaceTab === 'settings') body = buildSettingsTab(run, open);
+      else body = buildWorkflowTab(run, open);
+
+      container.replaceChildren(header, tabs, body);
+    }
+
+    // --- Navigation & Data Refresh ---
+    window.addEventListener('studio:navigate', event => {
+      const {view, projectId, tab} = event.detail;
+      activeProjectId = projectId;
+      activeWorkspaceTab = tab || 'workflow';
+      lastWorkspaceSig = '';
+      if (view === 'project' && projectId) {
+        renderWorkspace(latestProductions.find(r => r.id === projectId));
+      } else {
+        renderOverview(latestProductions);
+      }
+    });
 
     let refreshInFlight;
     function refreshProductions() {
       if (!refreshInFlight) refreshInFlight = loadProductions().finally(() => { refreshInFlight = null; });
       return refreshInFlight;
     }
+
     async function loadProductions() {
-      const [productions, actions] = await Promise.all([api('productions'), api('pending-actions')]);
-      renderPending(actions);
+      const [productions, actions, health] = await Promise.all([
+        api('productions'),
+        api('pending-actions'),
+        api('admin/health').catch(() => null),
+      ]);
       latestProductions = productions;
-      renderCollections(productions);
-      renderQueue(productions);
-      const container = byId('productions');
-      const open = new Set([...container.querySelectorAll('details[open]')].map(item => item.id));
-      container.querySelector(':scope > p')?.remove();
-      for (const run of productions) {
-        const previous = productionCache.get(run.id);
-        const snapshot = JSON.stringify(run);
-        if (previous && (previous.snapshot === snapshot || busy(previous.block))) continue;
-        const block = element('article');
-        block.id = 'production-' + run.id;
-        block.className = 'production';
-        block.dataset.name = (run.name + ' ' + run.topic).toLowerCase();
-        block.dataset.state = stateOf(run);
-        const panels = { 'Screenplay': element('section'), 'Storyboard': element('section'),
-          'Characters': element('section'), 'Agents': element('section') };
-        const completed = run.stages.filter(stage => stage.state === 'completed').length;
-        const current = run.stages.find(stage => stage.state !== 'completed');
-        const state = run.outcome || current?.state || 'queued';
-        block.append(element('h3', run.name),
-          element('p', modeNames[run.mode] + ' · ' + state.replaceAll('_', ' ') +
-            ' · ' + completed + '/' + run.stages.length + ' stages'),
-          element('p', run.topic));
-        const progress = element('progress');
-        progress.value = completed;
-        progress.max = run.stages.length;
-        progress.setAttribute('aria-label', 'Agent progress');
-        block.append(progress);
-        if (run.automation) block.append(renderAutomation(run, open));
-        if (run.memory) {
-          const memory = element('details');
-          memory.id = 'production-memory-' + run.id;
-          memory.open = open.has(memory.id);
-          memory.append(element('summary', 'Project memory'),formatted(run.memory),rawOutput(run.memory));
-          panels.Characters.append(memory);
-        }
-        for (const stage of run.stages) {
-          const details = element('details');
-          details.id = 'production-stage-' + stage.id;
-          details.open = open.has(details.id) || stage.state === 'awaiting_input';
-          details.append(element('summary', stage.label + (stage.revision ? ' · Revision' : '') +
-            ' · ' + stage.state.replaceAll('_', ' ') + (stage.provider ? ' · ' + stage.provider : '')));
-          if (stage.message) details.append(element('p', stage.message));
-          if (stage.result) {
-            if (stage.agent === 'storyboard') {
-              const shots = element('ol');
-              for (const shot of stage.result.shots) {
-                shots.append(element('li', shot.framing + ' · ' + shot.setting + '\n' +
-                  shot.action + '\nAudio: ' + shot.audio));
-              }
-              details.append(shots);
-            } else {
-              details.append(formatted(stage.result));
-            }
-            details.append(rawOutput(stage.result));
-          }
-          if (stage.state === 'awaiting_input') details.append(handoff(stage));
-          const tab = {writer:'Screenplay', storyboard:'Storyboard', prompts:'Storyboard', design:'Characters', continuity:'Characters'};
-          panels[tab[stage.agent] || 'Agents'].append(details);
-        }
-        const boards = run.stages.filter(stage => stage.agent === 'storyboard' && stage.state === 'completed');
-        if (run.outcome === 'approved' && boards.length) {
-          panels.Assets = renderMedia(run, boards.at(-1).result.shots, open);
-          panels['Audio & export'] = renderPost(run, boards.at(-1).result.shots, open);
-        }
-        for (const pane of Object.values(panels)) {
-          if (!pane.children.length) pane.append(element('p','This stage has no output yet.'));
-        }
-        productionTab(block,panels);
-        if (previous) previous.block.replaceWith(block);
-        else container.append(block);
-        productionCache.set(run.id,{block,snapshot});
+      latestPending = actions;
+      latestHealth = health;
+      if (health) {
+        const running = health.queue?.running || 0;
+        const tLock = health.resources?.thermal_lock;
+        const gTemp = health.resources?.gpu_temp_c;
+        const statusText = tLock ? 'Thermal lock active'
+          : running ? `Working (${running} active)`
+          : (gTemp != null ? `System online · GPU ${gTemp}°C` : 'System online');
+        studioHealth(true, statusText);
+      } else {
+        studioHealth(true);
       }
-      for (const [id,previous] of productionCache) {
-        if (!productions.some(run => run.id === id)) {
-          previous.block.remove();
-          productionCache.delete(id);
-        }
-      }
-      if (!productions.length) container.append(element('p','Create a production to get started.'));
-      filterProductions();
+      renderOverview(productions);
+      if (activeProjectId) renderWorkspace(productions.find(r => r.id === activeProjectId));
     }
-    function filterProductions() {
-      const query = byId('production-search').value.trim().toLowerCase();
-      const filter = byId('production-filter').value;
-      for (const {block} of productionCache.values()) {
-        const state = block.dataset.state;
-        const status = filter === 'active' ? !['completed','cancelled'].includes(state)
-          : filter === 'waiting' ? ['awaiting_input','waiting','failed','paused'].includes(state)
-          : !filter || filter === state;
-        block.hidden = !status || !block.dataset.name.includes(query);
-      }
+
+    // --- Create Production Dialog ---
+    async function updateProjectChoices() {
+      const select = byId('production-project');
+      const selected = select.value || localStorage.getItem('studio-project') || '';
+      const projects = await api('production-projects');
+      select.replaceChildren(new Option('Create a new project', ''),
+        ...projects.map(project => new Option(project.name, project.id)));
+      if (projects.some(project => String(project.id) === selected)) select.value = selected;
     }
-    byId('production-search').addEventListener('input',filterProductions);
-    byId('production-filter').addEventListener('change',filterProductions);
+    byId('production-project').addEventListener('change', event =>
+      localStorage.setItem('studio-project', event.target.value));
+    for (const button of document.querySelectorAll('[data-create]')) {
+      button.onclick = () => byId('production-dialog').showModal();
+    }
+    byId('close-create').onclick = () => byId('production-dialog').close();
+    for (const name of ['mode', 'language', 'layout', 'size', 'style', 'visuals', 'duration', 'chapters']) {
+      const control = byId('production-' + name);
+      const saved = localStorage.getItem('studio-preference-' + name);
+      if (saved) control.value = saved;
+      control.addEventListener('change', () => localStorage.setItem('studio-preference-' + name, control.value));
+    }
 
     byId('production-form').addEventListener('submit', async event => {
       event.preventDefault();
@@ -624,12 +991,15 @@
       try {
         const payload = {
           project_id: Number(byId('production-project').value) || null,
-          name: byId('production-name').value, topic: byId('production-topic').value,
-          mode: byId('production-mode').value, routing: byId('production-routing').value || null,
+          name: byId('production-name').value,
+          topic: byId('production-topic').value,
+          mode: byId('production-mode').value,
+          routing: byId('production-routing').value || null,
           web_research: byId('production-research').checked,
           auto_assets: byId('production-assets').checked,
           duration: byId('production-full').checked ? Number(byId('production-duration').value) : null,
-          language: byId('production-language').value, layout: byId('production-layout').value,
+          language: byId('production-language').value,
+          layout: byId('production-layout').value,
           visual_style: byId('production-style').value,
           visual_mode: byId('production-visuals').value,
           chapter_length: Number(byId('production-chapters').value),
@@ -643,13 +1013,11 @@
         const run = await api('productions', postJson({...payload, request_key: pendingProduction.key}));
         pendingProduction = null;
         byId('production-dialog').close();
-        location.hash = 'productions';
         byId('production-notice').textContent = 'Production queued.';
         byId('production-name').value = '';
         byId('production-topic').value = '';
         await Promise.all([refreshProductions(), updateProjectChoices()]);
-        byId('production-project').value = run.project_id;
-        localStorage.setItem('studio-project',String(run.project_id));
+        location.hash = `project-${run.id}/workflow`;
       } catch (error) {
         byId('production-notice').textContent = error.message;
         byId('create-error').textContent = error.message;
@@ -659,47 +1027,11 @@
       }
     });
 
-    byId('check').addEventListener('click', async event => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      try {
-        showProviders(await api('providers/check', {method: 'POST'}));
-      } catch (error) {
-        showError(error);
-      } finally {
-        button.disabled = false;
-      }
+    Promise.all([refreshProductions(), updateProjectChoices()]).catch(error => {
+      studioHealth(false);
+      productionError(error);
     });
-
-    byId('form').addEventListener('submit', async event => {
-      event.preventDefault();
-      const button = event.submitter;
-      button.disabled = true;
-      try {
-        const job = await api('jobs', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({prompt: byId('prompt').value, routing: byId('routing').value}),
-        });
-        byId('prompt').value = '';
-        byId('notice').textContent = 'Queued job #' + job.id + '.';
-        await refresh();
-      } catch (error) {
-        showError(error);
-      } finally {
-        button.disabled = false;
-      }
-    });
-
-    api('settings').then(settings => { byId('routing').value = settings.default_routing; }).catch(showError);
-
-    function productionError(error) { byId('production-notice').textContent = error.message; }
-    Promise.all([refreshProductions(), updateProjectChoices()]).catch(productionError);
-    async function refreshStudio() {
-      try { await Promise.all([refresh(), refreshProductions()]); studioHealth(true); }
-      catch (error) { studioHealth(false); productionError(error); }
-    }
-    refreshStudio();
-    studioPoll(refreshStudio, 4500);
+    studioPoll(() => refreshProductions().catch(error => { studioHealth(false); productionError(error); }), 12000);
   </script>
 </body>
 </html>

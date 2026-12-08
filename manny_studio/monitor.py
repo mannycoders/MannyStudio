@@ -20,7 +20,7 @@ INTEGRATIONS = {
     "google_flow": ("Google Flow", "Manual image and video handoff"),
     "espeak": ("eSpeak NG", "Offline English and Hindi speech"),
     "story_card": ("Story cards", "Illustrated visual fallback"),
-    "cogvideo": ("CogVideoX-Flash", "Free BigModel video"),
+    "cogvideo": ("CogVideoX-Flash", "Disabled (BigModel India registration unavailable)"),
     "piper": ("Piper", "Local neural narration"),
 }
 
@@ -78,8 +78,10 @@ class Monitor:
             components["sqlite"] = "down"
             self.event("storage.sqlite", "error", exception_reason(error))
         disk = shutil.disk_usage(self.engine.database.parent)
+        resources = self.engine.resources.snapshot()
         return {
             "components": components, "queue": counts, "events": events,
             "uptime_seconds": int(time.time() - self.started_at),
             "logical_cpus": os.cpu_count(), "disk_free_bytes": disk.free,
+            "resources": resources,
         }

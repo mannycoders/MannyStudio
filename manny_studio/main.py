@@ -42,6 +42,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         stop.set()
+        engine.wake.set()
         await to_thread(worker.join)
         engine.monitor.stop()
 
@@ -65,6 +66,11 @@ class SystemSettings(BaseModel):
     gemini_output: int = Field(ge=32, le=4096)
     production_visuals: Literal["prefer_ai", "illustration", "manual"] = "prefer_ai"
     speech_engine: Literal["prefer_piper", "espeak"] = "prefer_piper"
+    min_free_ram_mb: int | None = Field(default=None, ge=128, le=16384)
+    max_gpu_temp_c: int | None = Field(default=None, ge=50, le=90)
+    resource_cooldown_seconds: int | None = Field(default=None, ge=10, le=600)
+    unload_idle_ollama: int | None = Field(default=None, ge=0, le=1)
+    idle_poll_seconds: int | None = Field(default=None, ge=2, le=30)
 
 
 class GeminiSettings(BaseModel):
@@ -109,6 +115,10 @@ class ProductionInput(BaseModel):
     chapter_length: int = Field(default=180, ge=60, le=300)
     reuse_references: bool = False
     request_key: str | None = Field(default=None, min_length=8, max_length=80)
+
+
+class ProductionRename(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class ProductionControl(BaseModel):
@@ -249,6 +259,39 @@ def system_health():
     return engine.monitor.snapshot()
 
 
+@app.get("/api/admin/resources")
+def resource_status():
+    settings = engine.settings()
+    return {
+        "resources": engine.resources.snapshot(fresh=True),
+        "limits": {
+            "min_free_ram_mb": settings["min_free_ram_mb"],
+            "max_gpu_temp_c": settings["max_gpu_temp_c"],
+            "resource_cooldown_seconds": settings["resource_cooldown_seconds"],
+            "unload_idle_ollama": settings["unload_idle_ollama"],
+            "idle_poll_seconds": settings["idle_poll_seconds"],
+        },
+    }
+
+
+@app.post("/api/admin/resources/acknowledge")
+def acknowledge_thermal():
+    try:
+        snapshot = engine.resources.acknowledge_thermal(engine.settings()["max_gpu_temp_c"])
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    with engine.db() as db:
+        db.execute("UPDATE jobs SET ready_at=0 WHERE state='paused' AND message LIKE 'GPU temperature%'")
+    engine.wake.set()
+    return {"acknowledged": True, "resources": snapshot}
+
+
+@app.post("/api/admin/resources/unload-ollama")
+def unload_ollama_model():
+    engine.providers["ollama"].unload()
+    return {"unloaded": True, "resources": engine.resources.snapshot(fresh=True)}
+
+
 @app.get("/api/pending-actions")
 def pending_actions():
     with engine.db() as db:
@@ -327,7 +370,9 @@ def update_video_settings(settings: VideoSettings):
 
 @app.post("/api/admin/providers/{name}/check")
 def check_configured_provider(name: Literal["gemini", "cloudflare", "cogvideo"]):
-    # Gemini model metadata, Cloudflare subscription lookup, or BigModel public price verification.
+    if name == "cogvideo":
+        return next(row for row in engine.status() if row["name"] == "cogvideo")
+    # Gemini model metadata or Cloudflare subscription lookup.
     return next(row for row in engine.probe(only=name) if row["name"] == name)
 
 
@@ -409,15 +454,39 @@ def create_production(production: ProductionInput):
                 "visual_mode": production.visual_mode, "chapter_length": production.chapter_length,
                 "reuse_references": production.reuse_references, "final_size": production.final_size}
     try:
-        return engine.productions.create(name or topic[:120], topic, production.mode,
-                                         production.routing or engine.settings()["default_routing"],
-                                         production.web_research, production.project_id,
-                                         production.auto_assets and spec is None,
-                                         autonomous=spec, request_key=production.request_key if spec else None)
+        created = engine.productions.create(name or topic[:120], topic, production.mode,
+                                           production.routing or engine.settings()["default_routing"],
+                                           production.web_research, production.project_id,
+                                           production.auto_assets and spec is None,
+                                           autonomous=spec, request_key=production.request_key if spec else None)
+        engine.wake.set()
+        return created
     except IntegrityError:
         raise HTTPException(404, "Project not found.") from None
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
+
+
+@app.patch("/api/productions/{workflow_id}")
+def rename_production(workflow_id: int, body: ProductionRename):
+    try:
+        engine.productions.rename(workflow_id, body.name)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return {"renamed": True}
+
+
+@app.delete("/api/productions/{workflow_id}")
+def delete_production(workflow_id: int):
+    try:
+        engine.productions.delete(workflow_id)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    return {"deleted": True}
 
 
 @app.post("/api/productions/{workflow_id}/control")
@@ -428,6 +497,7 @@ def control_production(workflow_id: int, control: ProductionControl):
         raise HTTPException(404, str(error)) from None
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
+    engine.wake.set()
     return {"applied": True}
 
 
@@ -456,7 +526,9 @@ def batch_images(workflow_id: int, batch: ImageBatch):
     try:
         with engine.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            return {"ids": engine.media.queue_all(db, workflow_id, batch.route, tuple(dict.fromkeys(batch.references)))}
+            ids = engine.media.queue_all(db, workflow_id, batch.route, tuple(dict.fromkeys(batch.references)))
+        engine.wake.set()
+        return {"ids": ids}
     except LookupError as error:
         raise HTTPException(404, str(error)) from None
     except ValueError as error:
@@ -474,10 +546,12 @@ def create_asset(workflow_id: int, asset: AssetInput):
     if asset.route not in routes[asset.kind] or (asset.kind == "reference" and not label):
         raise HTTPException(422, "Choose a valid route and give character references a name.")
     try:
-        return {"id": engine.media.create(
+        asset_id = engine.media.create(
             workflow_id, asset.shot, asset.kind, asset.route, tuple(dict.fromkeys(asset.references)),
             asset.source_id, label, asset.regenerate,
-        )}
+        )
+        engine.wake.set()
+        return {"id": asset_id}
     except LookupError as error:
         raise HTTPException(404, str(error)) from None
     except ValueError as error:
@@ -526,7 +600,9 @@ def queue_post(workflow_id: int, options: PostInput):
     if options.action != "speech" and options.lines is not None:
         raise HTTPException(422, "Queue custom speech separately before rendering.")
     try:
-        return {"id": engine.media.post.create(workflow_id, options.model_dump())}
+        post_id = engine.media.post.create(workflow_id, options.model_dump())
+        engine.wake.set()
+        return {"id": post_id}
     except LookupError as error:
         raise HTTPException(404, str(error)) from None
     except ValueError as error:

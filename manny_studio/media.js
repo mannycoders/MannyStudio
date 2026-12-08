@@ -220,20 +220,13 @@ function renderMedia(run, shots, open) {
     if (image) {
       card.append(mediaButton('Render motion preview', () => create({
         kind: 'video', shot: number, route: 'ffmpeg', source_id: image.id, regenerate: true,
-      })), mediaButton('Manual image-to-video', () => create({
+      })), mediaButton('Manual image-to-video (Flow)', () => create({
         kind: 'video', shot: number, route: 'manual_flow', references: [...draft.references], source_id: image.id, regenerate: true,
-      })), mediaButton('Free AI image-to-video', () => create({
-        kind: 'video', shot: number, route: 'cogvideo', source_id: image.id, regenerate: true,
       })));
     }
-    card.append(mediaButton('Manual text-to-video', () => create({
+    card.append(mediaButton('Manual text-to-video (Flow)', () => create({
       kind: 'video', shot: number, route: 'manual_flow', references: [...draft.references], regenerate: true,
     })));
-    if (!assets.some(asset => asset.kind === 'video' && activeMediaStates.has(asset.state))) {
-      card.append(mediaButton('Free AI text-to-video', () => create({
-        kind: 'video', shot: number, route: 'cogvideo', regenerate: true,
-      })));
-    }
     for (const asset of assets.filter(asset => activeMediaStates.has(asset.state) || asset.state === 'failed')) {
       card.append(element('p', asset.kind + ' · ' + asset.state.replaceAll('_', ' ') +
         (asset.message ? ' · ' + asset.message : '') +

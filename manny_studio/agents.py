@@ -82,15 +82,15 @@ class Agent:
 
 
 AGENTS = {
-    "master": Agent("Master Orchestrator", "Set the objective, scope and priorities.", Plan),
-    "research": Agent("Research Agent", "Summarize relevant supplied sources using their [1], [2] labels. Distinguish unsupported details and avoid inventing facts. If no sources match, report that and list what to verify.", Research, ("master",)),
-    "creative": Agent("Creative Director", "Choose an original premise, tone and visual direction.", Direction, ("master", "research")),
-    "writer": Agent("Story and Script Writer", "Write a title, ordered story beats and concise narration or dialogue.", Script, ("creative", "research")),
-    "design": Agent("Character and Environment Designer", "Define 1 to 3 named cast profiles and environments. Preserve established names and visual traits.", Design, ("creative", "writer")),
-    "storyboard": Agent("Storyboard Agent", "Create 3 to 5 chronological shots covering the beginning, turning point and ending. Each needs framing, action, setting and audio.", Storyboard, ("writer", "design")),
-    "prompts": Agent("Prompt Engineer", "Write one concise visual-generation prompt per storyboard shot, in the same order. Include action and composition.", Prompts, ("storyboard", "design")),
-    "continuity": Agent("Continuity Agent", "Check the shots against the story and established world. Return durable canon, open threads and contradictions. Use an empty issues list if consistent.", Continuity, ("writer", "design", "storyboard")),
-    "review": Agent("Quality Reviewer", "Approve a coherent storyboard or request a revision for significant continuity, clarity or production problems. Give concrete notes.", Review, ("storyboard", "prompts", "continuity")),
+    "master": Agent("Master Orchestrator", "Set a clear objective, compelling story hook, scope and pacing priorities.", Plan),
+    "research": Agent("Research Agent", "Summarize relevant supplied sources using their [1], [2] labels, extracting concrete visual and historical details. Distinguish unsupported details and avoid inventing facts. If no sources match, report that and list what to verify.", Research, ("master",)),
+    "creative": Agent("Creative Director", "Choose an original premise with a strong opening hook, emotional tone, lighting palette and cohesive visual direction.", Direction, ("master", "research")),
+    "writer": Agent("Story and Script Writer", "Write a title, escalating story beats with a strong hook and payoff, and natural spoken narration or dialogue.", Script, ("creative", "research")),
+    "design": Agent("Character and Environment Designer", "Define 1 to 3 named cast profiles (silhouette, clothing, colors, props) and environments (lighting, landmarks). Preserve established names, outfits and visual traits.", Design, ("creative", "writer")),
+    "storyboard": Agent("Storyboard Agent", "Create 3 to 5 chronological shots covering the hook, escalation, turning point and ending. Vary camera framing/movement and lighting; preserve wardrobe and setting continuity.", Storyboard, ("writer", "design")),
+    "prompts": Agent("Prompt Engineer", "Write one concise visual-generation prompt per storyboard shot in order. Specify subject, clothing, action, camera framing/movement, lighting and cinematic composition.", Prompts, ("storyboard", "design")),
+    "continuity": Agent("Continuity Agent", "Check shots against the script and project memory for character appearance, wardrobe, props, environment and chapter-to-chapter consistency. Use an empty issues list if consistent.", Continuity, ("writer", "design", "storyboard")),
+    "review": Agent("Quality Reviewer", "Approve a coherent storyboard with strong pacing and visual variety, or request a revision for continuity, clarity or production problems. Give concrete notes.", Review, ("storyboard", "prompts", "continuity")),
 }
 REVISION = ("storyboard", "prompts", "continuity", "review")
 MODES = {
@@ -142,10 +142,10 @@ def prompt_for(agent_key, topic, mode, dependencies, schema, memory=None, source
         instruction = (f"Create exactly {count} chronological shots spanning the story. "
                        "Use 3–8 words per field. Audio contains a short line of spoken narration without stage directions.")
     direction = {
-        "writer": "Build a clear opening, progression and payoff. Write dialogue that can be read aloud.",
-        "storyboard": "Show one visible action per shot. Vary framing and retain established wardrobe and locations.",
-        "prompts": "Lead each prompt with subject, action and camera behavior. Repeat consistent visual identifiers.",
-        "continuity": "Check character identity, wardrobe, props, location and the order of events.",
+        "writer": "Open with a strong hook, build escalating tension and a clear payoff. Write natural spoken lines that read aloud cleanly without stage directions.",
+        "storyboard": "Show one clear visible action per shot. Alternate camera framing (wide, medium, close-up, tracking) and lighting mood while keeping wardrobe and locations consistent.",
+        "prompts": "Lead each prompt with subject, outfit and action, followed by camera framing/movement, lighting and cinematic composition. Repeat consistent character identifiers.",
+        "continuity": "Verify character identity, clothing, props, lighting/time of day, location and chapter-to-chapter event order.",
     }
     if agent_key in direction:
         instruction += " " + direction[agent_key]

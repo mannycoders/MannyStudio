@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -15,6 +16,7 @@ from .media import Media
 from .production import Productions, outputs_before
 from .providers import Gemini, Ollama, ProviderError
 from .monitor import INTEGRATIONS, Monitor, exception_reason
+from .resources import ResourceGuard
 from .storage import DEFAULT_SETTINGS, CredentialVault, initialize_storage
 
 DATA_DIR = Path(__file__).resolve().parent.parent / ".manny"
@@ -24,6 +26,8 @@ LEASE_SECONDS = 600
 class Engine:
     def __init__(self, database: Path = DATA_DIR / "studio.sqlite3"):
         self.database = database
+        self.resources = ResourceGuard()
+        self.wake = Event()
         self.monitor = Monitor(self)
         self.productions = Productions(self)
         self.autonomy = Automation(self)
@@ -163,6 +167,7 @@ class Engine:
             db.execute("UPDATE providers SET state='unchecked', message='', retry_at=0, checked_at=NULL "
                        "WHERE name='gemini' AND state!='quota'")
             db.execute("UPDATE jobs SET ready_at=0 WHERE state='paused' AND routing!='local_only'")
+        self.wake.set()
 
     def create_project(self, name: str, description: str) -> int:
         with self.db() as db:
@@ -175,7 +180,8 @@ class Engine:
                                      (project_id, name)).lastrowid
             db.executemany("INSERT INTO jobs(prompt, routing, workflow_id) VALUES (?, ?, ?)",
                            [(prompt, routing, workflow_id) for prompt in steps])
-            return workflow_id
+        self.wake.set()
+        return workflow_id
 
     def projects(self) -> list[dict]:
         with self.db() as db:
@@ -196,8 +202,10 @@ class Engine:
 
     def submit(self, prompt: str, routing: str) -> int:
         with self.db() as db:
-            return db.execute("INSERT INTO jobs(prompt, routing) VALUES (?, ?)",
-                              (prompt, routing)).lastrowid
+            job_id = db.execute("INSERT INTO jobs(prompt, routing) VALUES (?, ?)",
+                                (prompt, routing)).lastrowid
+        self.wake.set()
+        return job_id
 
     def jobs(self) -> list[dict]:
         with self.db() as db:
@@ -255,7 +263,9 @@ class Engine:
                         UPDATE providers SET state='available', message='', retry_at=0, checked_at=?
                         WHERE name=? AND (state!='quota' OR retry_at<=?)
                     """, (time.time(), row["name"], time.time()))
-                    db.execute("UPDATE jobs SET ready_at=0 WHERE state='paused'")
+                    if not self.resources.thermal_lock:
+                        db.execute("UPDATE jobs SET ready_at=0 WHERE state='paused'")
+        self.wake.set()
         return self.status()
 
     def claim(self):
@@ -327,6 +337,42 @@ class Engine:
             raise LookupError("The handoff was already submitted.")
         self.finish(job, "completed", name=MANUAL_ROUTES[job["routing"]], result=result)
 
+    def check_local_resources(self, job, name=None) -> tuple[bool, str]:
+        settings = self.settings()
+        ok, kind, reason, cooldown = self.resources.check_local(settings)
+        if ok:
+            return True, ""
+        if settings.get("unload_idle_ollama", 1):
+            self.providers["ollama"].unload()
+        self.monitor.event(f"resources.{kind}", "warning" if kind == "ram" else "error", reason, job["id"])
+        ready_at = time.time() + (3600 if kind == "thermal" else cooldown)
+        self.finish(job, "paused", ready_at=ready_at, name=name, message=reason)
+        return False, kind
+
+    @staticmethod
+    def _cache_key(provider_name: str, model: str, prompt: str, schema) -> str:
+        payload = json.dumps(
+            {"provider": provider_name, "model": model, "prompt": prompt, "schema": schema},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _cached_response(self, key: str) -> str | None:
+        with self.db() as db:
+            row = db.execute("SELECT response FROM ai_cache WHERE cache_key=?", (key,)).fetchone()
+        return row["response"] if row else None
+
+    def _save_cache(self, key: str, provider_name: str, response: str) -> None:
+        with self.db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO ai_cache(cache_key, provider, response, created_at) VALUES (?,?,?,?)",
+                (key, provider_name, response, time.time()),
+            )
+            db.execute(
+                "DELETE FROM ai_cache WHERE rowid IN "
+                "(SELECT rowid FROM ai_cache ORDER BY created_at DESC LIMIT -1 OFFSET 500)"
+            )
+
     def execute(self, job):
         if job["is_media"]:
             self.media.execute(job)
@@ -354,15 +400,34 @@ class Engine:
                 retry_times.append(row["retry_at"])
                 continue
             provider = self.providers[name]
+            schema = (data.get("schema") or AGENTS[job["agent"]].output.model_json_schema()) if data else None
+            cache_key = None if (data and job["format_attempts"]) else self._cache_key(name, provider.model, prompt, schema)
+            if cache_key:
+                cached = self._cached_response(cache_key)
+                if cached is not None:
+                    try:
+                        result = self.agent_result(job, cached, data) if data else cached
+                        self.record(name, None)
+                        self.finish(job, "completed", name=name, result=result)
+                        return
+                    except ValueError:
+                        pass
+            if name == "ollama":
+                ok, kind = self.check_local_resources(job, name)
+                if not ok:
+                    return
             try:
                 provider.check()
                 self.count_attempt(name)
                 if data:
-                    schema = data.get("schema") or AGENTS[job["agent"]].output.model_json_schema()
                     response = provider.generate(prompt, schema=schema)
                     result = self.agent_result(job, response, data)
+                    if cache_key:
+                        self._save_cache(cache_key, name, response)
                 else:
                     result = provider.generate(prompt)
+                    if cache_key:
+                        self._save_cache(cache_key, name, result)
             except ValueError:
                 if not data:
                     raise
@@ -379,6 +444,8 @@ class Engine:
                     return
                 retry_times.append(time.time() + error.retry_after)
                 continue
+            if name == "ollama" and self.settings().get("unload_idle_ollama", 1) and job["routing"] == "cloud_first":
+                provider.unload()
             self.record(name, None)
             self.finish(job, "completed", name=name, result=result)
             return
@@ -393,8 +460,24 @@ class Engine:
                 ON CONFLICT(provider,day) DO UPDATE SET attempts=attempts+1
             """, (name,))
 
+    def _idle_delay(self) -> float:
+        poll = max(2, min(30, self.settings().get("idle_poll_seconds", 10)))
+        now = time.time()
+        try:
+            with self.db() as db:
+                row = db.execute(
+                    "SELECT MIN(ready_at) AS next_at FROM jobs WHERE state='paused' AND ready_at>?",
+                    (now,),
+                ).fetchone()
+            if row and row["next_at"]:
+                return max(1.0, min(float(poll), row["next_at"] - now))
+        except sqlite3.Error:
+            pass
+        return float(poll)
+
     def run(self, stop: Event):
         while not stop.is_set():
+            self.wake.clear()
             job = None
             try:
                 job = self.claim()
@@ -410,4 +493,4 @@ class Engine:
                                     message="Temporary worker error. Retrying automatically.")
                     except sqlite3.Error as error:
                         self.monitor.event("queue.recovery", "error", exception_reason(error), job["id"])
-            stop.wait(2)
+            self.wake.wait(self._idle_delay())

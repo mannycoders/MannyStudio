@@ -58,15 +58,17 @@ class PostProduction:
 
     def speech(self, db, workflow, project, shot, language, default_text, lines=None, force=False,
                target_frames=None, resume_id=None):
+        clean_default = " ".join(re.sub(r"^Narration:\s*", "", default_text, flags=re.I).split())
         if lines is None and not force:
             for row in self.recent(db, workflow, shot, "speech"):
                 options = json.loads(row["options"])
+                existing_texts = [item.get("text", "") for item in options.get("lines", [])]
                 if (row["state"] in REUSABLE and options["language"] == language
-                        and options.get("target_frames") == target_frames):
+                        and options.get("target_frames") == target_frames
+                        and existing_texts == [clean_default]):
                     return row["id"]
         translate = lines is None and language == "hi" and not re.search(r"[\u0900-\u097f]", default_text)
-        lines = lines or [{"speaker": "Narrator",
-                           "text": re.sub(r"^Narration:\s*", "", default_text, flags=re.I)}]
+        lines = lines or [{"speaker": "Narrator", "text": clean_default}]
         prepared = []
         for line in lines:
             speaker, text = " ".join(line["speaker"].split()), " ".join(line["text"].split())
@@ -125,7 +127,7 @@ class PostProduction:
                     AND options IS NOT NULL
                 """, (workflow, shot)).fetchone()
                 waiting_options = json.loads(waiting["options"]) if waiting else {}
-                if options["lines"] and waiting and waiting["state"] in {"failed","paused"} and waiting_options.get("language") == language:
+                if options["lines"] and waiting and waiting["state"] in {"failed", "paused", "blocked"} and waiting_options.get("language") == language:
                     return self.speech(db, workflow, project, shot, language, shots[shot-1]["audio"], options["lines"],
                                        force=True, target_frames=waiting_options["target_frames"], resume_id=waiting["id"])
                 return self.speech(db, workflow, project, shot, language, shots[shot-1]["audio"], options["lines"],
@@ -174,19 +176,50 @@ class PostProduction:
     def translate(self, options):
         if not options["translate"]:
             return options["lines"]
-        ollama = self.engine.providers["ollama"]
-        ollama.check()
-        self.engine.count_attempt("ollama")
         text = options["lines"][0]["text"]
-        result = ollama.generate("Translate the quoted narration into spoken Hindi in Devanagari. "
-                                 "Return only the translation, preserving names and facts.\n" + json.dumps(text))
+        prompt = (
+            "Translate the quoted narration into natural spoken Hindi in Devanagari. "
+            "Return only the translation, preserving names and facts.\n" + json.dumps(text)
+        )
+        settings = self.engine.settings()
+        order = ("ollama",) if settings["default_routing"] == "local_only" else (
+            ("ollama", "gemini") if settings["default_routing"] == "local_first" else ("gemini", "ollama")
+        )
+        status = {row["name"]: row for row in self.engine.status()}
+        result = ""
+        for name in order:
+            row = status.get(name)
+            if not row or not row["configured"] or row["retry_at"] > time.time():
+                continue
+            provider = self.engine.providers[name]
+            cache_key = self.engine._cache_key(name, provider.model, prompt, None)
+            cached = self.engine._cached_response(cache_key)
+            if cached and re.search(r"[\u0900-\u097f]", cached):
+                result = cached
+                break
+            try:
+                provider.check()
+                self.engine.count_attempt(name)
+                candidate = provider.generate(prompt)
+                if re.search(r"[\u0900-\u097f]", candidate):
+                    self.engine._save_cache(cache_key, name, candidate)
+                    result = candidate
+                    if name == "ollama" and settings.get("unload_idle_ollama", 1):
+                        provider.unload()
+                    break
+            except ProviderError as error:
+                self.engine.record(name, error)
+                continue
         if not re.search(r"[\u0900-\u097f]", result):
-            raise ValueError("Local Hindi translation was unavailable. Supply Hindi speech text for this shot.")
+            raise ValueError("Hindi translation was unavailable. Supply Hindi speech text for this shot.")
         return [{**options["lines"][0], "text": " ".join(result.split())}]
 
     def execute(self, job):
         kind = job["routing"]
         provider = "espeak" if kind == "speech" else "ffmpeg"
+        ok, _ = self.engine.check_local_resources(job, provider)
+        if not ok:
+            return
         try:
             with self.engine.db() as db:
                 options = json.loads(db.execute("SELECT options FROM post_tasks WHERE job_id=?",
